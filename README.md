@@ -43,7 +43,16 @@ tools/new_tree.sh ../bev-run-01
 
 The tree symlinks `data/` back to this template's copy, so a checkout of any historical
 experiment commit resolves its data paths unchanged.
-`TEMPLATE_COMMIT` records the full template commit hash used to create the tree.
+
+The tree records which template made it: `TEMPLATE_COMMIT` holds the full commit hash and
+`TEMPLATE_VERSION` the `git describe --tags` output, e.g. `v0.2.0`, or `v0.2.0-3-gabc1234` when
+HEAD is past the last tag. For a run you will publish, scaffold from a release tag
+(`git switch --detach v0.2.0`). The script refuses to run if tracked template files have
+uncommitted changes, because the tree copies the working-tree content and would then not match
+`TEMPLATE_COMMIT`. `--allow-dirty` overrides this and marks the version `-dirty`.
+
+Releases are git tags (`vMAJOR.MINOR.PATCH`). Tag a release whenever the template changes in a
+way that could change what a session does, so trees from before and after can be told apart.
 
 ### 2. Run a session
 
