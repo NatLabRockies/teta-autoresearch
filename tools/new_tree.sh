@@ -2,20 +2,27 @@
 # Create an isolated experiment tree from this template.
 #
 # A tree is a fresh git repo with exactly one commit, so the agent cannot see
-TEMPLATE_COMMIT="$(git -C "$TEMPLATE_DIR" rev-parse HEAD)"
-TEMPLATE_SHA="${TEMPLATE_COMMIT:0:7}"
-printf '%s\n' "$TEMPLATE_COMMIT" > "$TARGET/TEMPLATE_COMMIT"
+# prior sessions through `git log --all` or an inherited learnings.md. That
 # isolation is the point: each tree is an independent sample of what the
 # method finds, not a continuation of the last run.
 #
+# The tree records which template made it, so results can be traced back:
+#   TEMPLATE_COMMIT   full commit hash of this template
+#   TEMPLATE_VERSION  `git describe --tags` of that commit: a release tag such
+#                     as v0.2.0, or v0.2.0-3-gabc1234 if HEAD is past the tag
+#
 # Usage:
-#   tools/new_tree.sh <target-dir> [--data DIR]
+#   tools/new_tree.sh <target-dir> [--data DIR] [--allow-dirty]
 #
 #   --data DIR       dataset directory to link as the tree's data/
 #                    (default: this template's data/). Point it somewhere
 #                    outside any git repo: if data/ resolves inside one,
 #                    `git -C data log` exposes that repo's whole history
 #                    from inside the tree.
+#   --allow-dirty    create the tree even though tracked template files have
+#                    uncommitted changes. The tree copies working-tree content,
+#                    so it then no longer matches TEMPLATE_COMMIT;
+#                    TEMPLATE_VERSION gets a -dirty suffix to say so.
 
 set -euo pipefail
 
@@ -24,6 +31,7 @@ TEMPLATE_DIR="$(cd -- "${SCRIPT_DIR}/.." &>/dev/null && pwd)"
 
 TARGET=""
 DATA_DIR=""
+ALLOW_DIRTY=0
 
 # Print the header comment block, whatever length it happens to be. A fixed
 # line range here goes stale silently the first time the header changes.
@@ -36,6 +44,8 @@ while [[ $# -gt 0 ]]; do
         --data)
             [[ $# -ge 2 ]] || { echo "--data needs a directory" >&2; exit 1; }
         DATA_DIR="$2"; shift 2 ;;
+        --allow-dirty)
+        ALLOW_DIRTY=1; shift ;;
         -h|--help)
         usage; exit 0 ;;
         -*)
@@ -56,6 +66,19 @@ fi
 if [[ -e "$TARGET" ]]; then
     echo "refusing to overwrite existing path: $TARGET" >&2
     exit 1
+fi
+
+# The tree copies the working-tree content of tracked files, so uncommitted
+# edits would land in a tree that claims to come from HEAD. Refuse unless
+# asked, and mark the version dirty when allowed.
+if [[ -n "$(git -C "$TEMPLATE_DIR" status --porcelain --untracked-files=no)" ]]; then
+    if [[ "$ALLOW_DIRTY" -eq 0 ]]; then
+        echo "template has uncommitted changes to tracked files:" >&2
+        git -C "$TEMPLATE_DIR" status --short --untracked-files=no >&2
+        echo "commit them (and tag a release), or pass --allow-dirty." >&2
+        exit 1
+    fi
+    echo "WARNING: template is dirty; the tree will not match TEMPLATE_COMMIT." >&2
 fi
 
 # Session transcripts are committed into the tree through a git-LFS filter
@@ -105,7 +128,15 @@ if data_repo="$(git -C "$(readlink -f "$TARGET/data")" rev-parse --show-toplevel
 fi
 
 TEMPLATE_SHA="$(git -C "$TEMPLATE_DIR" rev-parse HEAD)"
+# --always: falls back to the short hash if no tag is reachable (e.g. a clone
+# without tags); --dirty: only reachable with --allow-dirty, see above.
+TEMPLATE_VERSION="$(git -C "$TEMPLATE_DIR" describe --tags --always --dirty)"
 printf '%s\n' "$TEMPLATE_SHA" > "$TARGET/TEMPLATE_COMMIT"
+printf '%s\n' "$TEMPLATE_VERSION" > "$TARGET/TEMPLATE_VERSION"
+if ! git -C "$TEMPLATE_DIR" describe --tags --exact-match HEAD &>/dev/null; then
+    echo "NOTE: template HEAD is not a tagged release (${TEMPLATE_VERSION})." >&2
+    echo "      Tag it, or check out a tag, if this tree is for a study." >&2
+fi
 # -b main, not the git default: the protocol runs the whole session on `main`,
 # and its instructions say so by name.
 git -C "$TARGET" init -q -b main
@@ -113,10 +144,10 @@ git -C "$TARGET" init -q -b main
 # tree never reconfigures the operator's machine.
 git -C "$TARGET" lfs install --local &>/dev/null
 git -C "$TARGET" add -A
-git -C "$TARGET" commit -q -m "initial scaffold (from template@${TEMPLATE_SHA:0:12})"
+git -C "$TARGET" commit -q -m "initial scaffold (from template ${TEMPLATE_VERSION} @${TEMPLATE_SHA:0:12})"
 
 echo "tree ready: $TARGET"
-echo "  template  : ${TEMPLATE_DIR} @ ${TEMPLATE_SHA}"
+echo "  template  : ${TEMPLATE_DIR} @ ${TEMPLATE_SHA} (${TEMPLATE_VERSION})"
 echo "  data      : ${DATA_DIR}"
 echo
 echo "  cd $TARGET && claude"

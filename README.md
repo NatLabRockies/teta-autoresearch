@@ -25,7 +25,7 @@ tools/           tree creation, token accounting, transcripts
 
 Two Python files, and the split between them is the whole experimental control. `harness.py` is
 the fixed point: the time budget, the train/test split, the metric definitions, and the report
-format. 
+format.
 
 `train.py` is everything else, and all of it is fair game. The agent can rewrite it entirely;
 its only obligations are to score with `harness.evaluate()` and report with `harness.report()`.
@@ -35,7 +35,7 @@ its only obligations are to score with `harness.evaluate()` and report with `har
 ### 1. Create an isolated tree
 
 Every run happens in a fresh git repo (a "tree") with exactly one commit, so the agent cannot see
-prior sessions through `git log --all` or an inherited `learnings.md`. 
+prior sessions through `git log --all` or an inherited `learnings.md`.
 
 ```bash
 tools/new_tree.sh ../bev-run-01
@@ -43,7 +43,16 @@ tools/new_tree.sh ../bev-run-01
 
 The tree symlinks `data/` back to this template's copy, so a checkout of any historical
 experiment commit resolves its data paths unchanged.
-`TEMPLATE_COMMIT` records the full template commit hash used to create the tree.
+
+The tree records which template made it: `TEMPLATE_COMMIT` holds the full commit hash and
+`TEMPLATE_VERSION` the `git describe --tags` output, e.g. `v0.2.0`, or `v0.2.0-3-gabc1234` when
+HEAD is past the last tag. For a run you will publish, scaffold from a release tag
+(`git switch --detach v0.2.0`). The script refuses to run if tracked template files have
+uncommitted changes, because the tree copies the working-tree content and would then not match
+`TEMPLATE_COMMIT`. `--allow-dirty` overrides this and marks the version `-dirty`.
+
+Releases are git tags (`vMAJOR.MINOR.PATCH`). Tag a release whenever the template changes in a
+way that could change what a session does, so trees from before and after can be told apart.
 
 ### 2. Run a session
 
@@ -69,10 +78,11 @@ cat results/experiments-bev-may8.jsonl     # hypothesis, observation, reasoning
 cat results/usage-by-exp-bev-may8.jsonl    # what each experiment cost, per model
 cat results/transcript-audit-bev-may8.md   # how the session actually ran
 ```
+
 ## How scoring works
 
 `harness.evaluate()` returns a dict of named metrics, and that dict is the single source of
-truth for what the metrics are. 
+truth for what the metrics are.
 
 ## Token cost and transcripts
 
@@ -111,7 +121,7 @@ Three files, in this order:
 
 1. **`harness.py`** — define your metrics in `evaluate()`, and adjust the split and the time
    budget if your problem needs different ones. Everything downstream follows from `evaluate()`'s
-   keys. 
+   keys.
 2. **`domain.md`** — describe the problem; the constraints (what the model will and won't have
    available in deployment, and what it must not do to the data);
 3. **`train.py`** — a working baseline for your problem. Keep it simple; it is a starting point
