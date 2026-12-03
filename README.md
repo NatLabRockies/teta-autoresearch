@@ -51,8 +51,17 @@ HEAD is past the last tag. For a run you will publish, scaffold from a release t
 uncommitted changes, because the tree copies the working-tree content and would then not match
 `TEMPLATE_COMMIT`. `--allow-dirty` overrides this and marks the version `-dirty`.
 
-Releases are git tags (`vMAJOR.MINOR.PATCH`). Tag a release whenever the template changes in a
-way that could change what a session does, so trees from before and after can be told apart.
+Releases are git tags (`vMAJOR.MINOR.PATCH`). Cut one whenever the template changes in a way that
+could change what a session does, so trees from before and after can be told apart:
+
+```bash
+tools/release.sh 0.4.0         # sets version in pyproject.toml and pixi.toml, commits, tags v0.4.0
+git push origin main v0.4.0
+```
+
+The tag is the version of record; the two files follow it. `new_tree.sh` refuses to scaffold from
+a release tag whose files say otherwise. `v0.1.0` and `v0.2.0` were tagged after the fact, and
+their files still read `0.1.0`.
 
 ### 2. Run a session
 

@@ -81,6 +81,20 @@ if [[ -n "$(git -C "$TEMPLATE_DIR" status --porcelain --untracked-files=no)" ]];
     echo "WARNING: template is dirty; the tree will not match TEMPLATE_COMMIT." >&2
 fi
 
+# On a release tag vX.Y.Z, the version in pyproject.toml and pixi.toml must
+# read X.Y.Z too: both files are copied into the tree, and a stale number there
+# would contradict TEMPLATE_VERSION. tools/release.sh keeps them in step.
+if release_tag="$(git -C "$TEMPLATE_DIR" describe --tags --exact-match --match 'v[0-9]*' HEAD 2>/dev/null)"; then
+    for f in pyproject.toml pixi.toml; do
+        file_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$TEMPLATE_DIR/$f" | head -n 1)"
+        if [[ "$file_version" != "${release_tag#v}" ]]; then
+            echo "$f says version ${file_version:-<none>}, but HEAD is tagged ${release_tag}." >&2
+            echo "Release with tools/release.sh so the files and the tag agree." >&2
+            exit 1
+        fi
+    done
+fi
+
 # Session transcripts are committed into the tree through a git-LFS filter
 # declared in .gitattributes. Without git-lfs on PATH that filter is inert and
 # the transcripts land as ordinary blobs — recoverable, but it silently
