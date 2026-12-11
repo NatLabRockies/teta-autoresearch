@@ -187,7 +187,13 @@ parallel, and the budget clock starts when a run's turn does. `gpu = "shared"` l
 
 **`backend = "slurm"`**: one `sbatch` job per session, options from `[compute.slurm]`. Run
 `create` and `launch` on a login node, with the key or token exported in that shell (jobs inherit
-the environment). Before a first real run, check with a short session that compute nodes can see
+the environment).
+
+`pixi.toml` declares a CUDA 12 driver so that linux-64 gets the GPU build of PyTorch, and pixi
+refuses to run at all on a machine without one, such as a CPU-only login node:
+`unsupported-platform ... Unsatisfied requirements: __cuda`. There, export
+`CONDA_OVERRIDE_CUDA=12.0` before `pixi run study ...`. The variable is inherited by the batch
+jobs, where it is harmless on GPU nodes. Before a first real run, check with a short session that compute nodes can see
 `claude`, `pixi`, `git-lfs` and the proxy.
 
 ## How scoring works
@@ -195,6 +201,12 @@ the environment). Before a first real run, check with a short session that compu
 The validator returns a dict of named metrics for each model file, and that dict is the single
 source of truth for what the metrics are. Held-out data is whole trips: the split in
 `contract.py` is by journey, so no link of a test trip is seen in training.
+
+The reference metrics are link and trip RMSE, each in physical units (`rmse`, `trip_rmse`) and as
+a percentage of the mean absolute actual value (`rmse_pct`, `trip_rmse_pct`). A session with
+several datasets reports the mean of each, and only the percentages make that mean weigh every
+dataset equally, so `domain.md` judges keeps on them. On one dataset the two pairs rank models
+identically.
 
 ## Token cost and transcripts
 

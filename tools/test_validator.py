@@ -15,7 +15,7 @@ import torch
 
 import contract
 import validator
-from validator.metrics import evaluate, rmse, trip_rmse
+from validator.metrics import evaluate, rmse, rmse_pct, trip_rmse
 
 
 class RmseTests(unittest.TestCase):
@@ -75,7 +75,41 @@ class EvaluateTests(unittest.TestCase):
         actual = np.array([0.10, 0.20, 0.50, 0.25])
         predicted = np.array([0.15, 0.20, 0.50, 0.20])
         result = evaluate(actual, predicted, journey_id=journey_id, miles=miles)
-        self.assertEqual(list(result), ["rmse", "trip_rmse"])
+        self.assertEqual(
+            list(result), ["rmse", "trip_rmse", "rmse_pct", "trip_rmse_pct"]
+        )
+
+    def test_percentages_are_relative_to_the_mean_absolute_actual(self) -> None:
+        journey_id = np.array(["A", "A", "B", "B"])
+        miles = np.array([2.0, 3.0, 1.0, 4.0])
+        actual = np.array([0.10, 0.20, 0.50, 0.25])
+        predicted = np.array([0.15, 0.20, 0.50, 0.20])
+        result = evaluate(actual, predicted, journey_id=journey_id, miles=miles)
+        # mean |link rate| = 1.05 / 4; trips are 0.80 and 1.50 GGE, mean 1.15.
+        self.assertAlmostEqual(result["rmse_pct"], 100 * result["rmse"] / (1.05 / 4))
+        self.assertAlmostEqual(
+            result["trip_rmse_pct"], 100 * result["trip_rmse"] / 1.15
+        )
+
+    def test_percentages_do_not_depend_on_scale(self) -> None:
+        """A vehicle using ten times the energy, predicted ten times as badly,
+        scores the same: the mean across vehicles weighs them equally."""
+        journey_id = np.array(["A", "A", "B", "B"])
+        miles = np.array([2.0, 3.0, 1.0, 4.0])
+        actual = np.array([0.10, -0.20, 0.50, 0.25])
+        predicted = np.array([0.15, -0.10, 0.40, 0.20])
+        small = evaluate(actual, predicted, journey_id=journey_id, miles=miles)
+        large = evaluate(
+            10 * actual, 10 * predicted, journey_id=journey_id, miles=miles
+        )
+        self.assertAlmostEqual(large["rmse"], 10 * small["rmse"])
+        self.assertAlmostEqual(large["rmse_pct"], small["rmse_pct"])
+        self.assertAlmostEqual(large["trip_rmse_pct"], small["trip_rmse_pct"])
+
+    def test_percentage_of_all_zero_actuals_is_an_error(self) -> None:
+        zeros = np.zeros(2)
+        with self.assertRaises(ValueError):
+            rmse_pct(zeros, np.ones(2))
 
     def test_journey_id_and_miles_are_keyword_only(self) -> None:
         """Positional misuse must fail loudly rather than silently mis-score."""

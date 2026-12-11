@@ -40,9 +40,9 @@ We run the energy inference at every link traversal in the shortest path search 
 
 ## What counts as better
 
-The validator returns trip and link RMSE. A change is a keep only if it Pareto-dominates the current best on both of those metrics.
+The validator returns link and trip RMSE twice: in physical units (`rmse` in GGE/mile, `trip_rmse` in GGE) and as a percentage of the mean absolute actual value (`rmse_pct`, `trip_rmse_pct`). A change is a keep only if it Pareto-dominates the current best on both `rmse_pct` and `trip_rmse_pct`. On a single dataset this is the same decision as comparing `rmse` and `trip_rmse`, because the percentages divide by a constant of the held-out rows. The unit-bearing metrics are there to read and report.
 
-In a session with several datasets, the `metrics:` line is the mean across them, and that mean is what must Pareto-dominate. In addition, no single dataset may get worse by more than 2% on either metric (see the `by_dataset:` line): a recipe that helps on average by sacrificing one vehicle is a discard. The mean is not scale-free. A vehicle that uses more energy per mile carries more of it, so read the per-dataset numbers before drawing a conclusion about any one vehicle.
+In a session with several datasets, the `metrics:` line is the mean across them, and the mean of the percentages is what must Pareto-dominate. The percentages are scale-free, so each vehicle counts equally whatever its energy use. The unit-bearing means are not: a vehicle that uses more energy per mile carries more of them, so do not judge a multi-dataset keep by them. In addition, no single dataset's `rmse_pct` or `trip_rmse_pct` may rise by more than 2% of its value at the current best (relative, not 2 percentage points; see the `by_dataset:` line): a recipe that helps on average by sacrificing one vehicle is a discard.
 
 ## Constraints
 

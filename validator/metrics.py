@@ -21,20 +21,22 @@ Predict = Callable[[pd.DataFrame], np.ndarray]
 
 
 def rmse(actual: np.ndarray, predicted: np.ndarray) -> float:
-    """Link-level root mean squared error on energy_rate_gge (GGE/mile)."""
+    """Root mean squared error, in the units of its inputs.
+
+    On links that is energy_rate_gge (GGE/mile); on `trip_totals`, GGE.
+    """
     return float(np.sqrt(np.mean((actual - predicted) ** 2)))
 
 
-def trip_rmse(
+def trip_totals(
     actual: np.ndarray,
     predicted: np.ndarray,
     journey_id: np.ndarray,
     miles: np.ndarray,
-) -> float:
-    """Trip total-energy RMSE in GGE.
+) -> tuple[np.ndarray, np.ndarray]:
+    """Each trip's (actual, predicted) total energy in GGE.
 
     For each trip j: trip_gge = sum_i(rate_i * miles_i) over the links of j.
-    Returns sqrt(mean((actual_trip_gge - pred_trip_gge)^2)) across trips.
     """
     df = pd.DataFrame(
         {
@@ -44,8 +46,31 @@ def trip_rmse(
         }
     )
     trip = df.groupby("journey_id", sort=False)[["actual_gge", "pred_gge"]].sum()
-    diff = trip["actual_gge"].to_numpy() - trip["pred_gge"].to_numpy()
-    return float(np.sqrt(np.mean(diff**2)))
+    return trip["actual_gge"].to_numpy(), trip["pred_gge"].to_numpy()
+
+
+def trip_rmse(
+    actual: np.ndarray,
+    predicted: np.ndarray,
+    journey_id: np.ndarray,
+    miles: np.ndarray,
+) -> float:
+    """Trip total-energy RMSE in GGE: `rmse` over `trip_totals`."""
+    return rmse(*trip_totals(actual, predicted, journey_id, miles))
+
+
+def rmse_pct(actual: np.ndarray, predicted: np.ndarray) -> float:
+    """RMSE as a percentage of the mean absolute actual value.
+
+    Scale-free, so it can be averaged across datasets whose energy use differs:
+    a pickup and a compact, or a BEV in kWh-equivalent and an ICE in fuel. On
+    one dataset it ranks models exactly as `rmse` does, because the
+    denominator depends only on the held-out rows.
+    """
+    scale = float(np.mean(np.abs(actual)))
+    if scale == 0.0:
+        raise ValueError("every actual value is zero; a relative error is undefined")
+    return 100.0 * rmse(actual, predicted) / scale
 
 
 def evaluate(
@@ -55,13 +80,21 @@ def evaluate(
     journey_id: np.ndarray,
     miles: np.ndarray,
 ) -> dict[str, float]:
-    """Accuracy on held-out rows: link-level and trip-level RMSE.
+    """Accuracy on held-out rows, at the link and at the trip level.
+
+    `rmse` (GGE/mile) and `trip_rmse` (GGE) keep their physical units.
+    `rmse_pct` and `trip_rmse_pct` are the same errors as a percentage of the
+    mean absolute actual value, so a mean across datasets weighs each dataset
+    equally rather than by how much energy it uses.
 
     `journey_id` and `miles` must align 1:1 with `actual` / `predicted`.
     """
+    actual_trip, predicted_trip = trip_totals(actual, predicted, journey_id, miles)
     return {
         "rmse": rmse(actual, predicted),
-        "trip_rmse": trip_rmse(actual, predicted, journey_id, miles),
+        "trip_rmse": rmse(actual_trip, predicted_trip),
+        "rmse_pct": rmse_pct(actual, predicted),
+        "trip_rmse_pct": rmse_pct(actual_trip, predicted_trip),
     }
 
 
