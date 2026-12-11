@@ -5,8 +5,8 @@ A study is one question and the sessions run to answer it. The manifest
 each trains on, which agent runs them, and where they run.
 
     [[sessions]]
-    name = "all-bev"
-    datasets = ["2017_Chevy_Bolt", "2016_Nissan_Leaf"]
+    name = "shared"
+    datasets = ["site_a", "site_b"]
 
 is one session whose every experiment is trained and scored on both datasets:
 it looks for one recipe that works across them. Adding `fanout = true` makes
@@ -96,7 +96,7 @@ def slug(text: str) -> str:
 
 
 def default_suffix(today: date | None = None) -> str:
-    """`dec11`: the dated half of a session tag such as `bolt-dec11`."""
+    """`dec11`: the dated half of a session tag such as `site-a-dec11`."""
     today = today or date.today()
     return today.strftime("%b").lower() + str(today.day)
 

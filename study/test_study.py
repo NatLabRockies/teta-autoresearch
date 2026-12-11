@@ -41,13 +41,13 @@ gres = "gpu:1"
 setup = ["module load git-lfs"]
 
 [[sessions]]
-name = "bev"
+name = "each"
 fanout = true
-datasets = ["2017_Chevy_Bolt", "2016_Nissan_Leaf"]
+datasets = ["site_a", "site_b"]
 
 [[sessions]]
 name = "shared"
-datasets = ["2017_Chevy_Bolt", "2016_Nissan_Leaf"]
+datasets = ["site_a", "site_b"]
 brief = 'one "recipe"'
 max_hours = 12
 
@@ -74,9 +74,9 @@ class ExpansionTests(ManifestCase):
         self.assertEqual(
             [(s.name, s.datasets) for s in study.sessions],
             [
-                ("bev-2017-chevy-bolt", ("2017_Chevy_Bolt",)),
-                ("bev-2016-nissan-leaf", ("2016_Nissan_Leaf",)),
-                ("shared", ("2017_Chevy_Bolt", "2016_Nissan_Leaf")),
+                ("each-site-a", ("site_a",)),
+                ("each-site-b", ("site_b",)),
+                ("shared", ("site_a", "site_b")),
             ],
         )
 
@@ -90,8 +90,8 @@ class ExpansionTests(ManifestCase):
         study = self.study()
         self.assertEqual(study.session("shared").agent["model"], "bigger")
         self.assertEqual(study.session("shared").limits["max_hours"], 12)
-        self.assertEqual(study.session("bev-2017-chevy-bolt").agent["model"], "big")
-        self.assertEqual(study.session("bev-2017-chevy-bolt").limits["max_hours"], 4)
+        self.assertEqual(study.session("each-site-a").agent["model"], "big")
+        self.assertEqual(study.session("each-site-a").limits["max_hours"], 4)
 
     def test_relative_paths_resolve_against_the_manifest(self) -> None:
         study = self.study()
@@ -113,7 +113,7 @@ class SessionFileTests(ManifestCase):
         spec = self.study().session("shared")
         parsed = tomllib.loads(spec.session_toml())
         self.assertEqual(parsed["tag"], "shared-dec11")
-        self.assertEqual(parsed["datasets"], ["2017_Chevy_Bolt", "2016_Nissan_Leaf"])
+        self.assertEqual(parsed["datasets"], ["site_a", "site_b"])
         self.assertIs(parsed["unattended"], True)
         self.assertEqual(parsed["max_hours"], 12)
         self.assertEqual(parsed["brief"], 'one "recipe"')

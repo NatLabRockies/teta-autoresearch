@@ -4,6 +4,13 @@ What a model is allowed to see, and which rows it is scored on. `train.py`
 and the validator both import this module, so the inputs a model is trained
 on are built by the same code as the inputs it is scored on.
 
+**This file is the example problem's contract.** A study replaces it, in its
+overlay, with one for its own problem; the harness, the validator's loader and
+the session machinery read only the names defined here (`TARGET`,
+`INPUT_COLUMNS`, `REFERENCE_DATASET`, `data_path`, `load`, `split`,
+`load_train`, `load_test`, `build_inputs`), so nothing else in the template
+needs to change. `validator/metrics.py` and `domain.md` are replaced with it.
+
 **The hand-off is an ONNX file.** A model is one graph with
 
 - one input: a float32 tensor of shape `[N, len(INPUT_COLUMNS)]`, the columns
@@ -17,15 +24,10 @@ inside the graph. That is what makes the file the whole model. The validator
 needs nothing from `train.py` to score it, so the same bytes can be sent to a
 validator running somewhere else.
 
-**The split is by journey.** Whole trips are held out, so no link of a test
-trip is ever seen in training. A row-level split leaves most of every
-"held-out" trip in the training set and flatters trip-level metrics.
-
-Everything specific to the problem lives here and in `validator/metrics.py`;
-the harness, the validator's loader and the session machinery read only the
-names this module defines. Adapting to another problem means editing
-`TARGET`, `INPUT_COLUMNS`, `build_inputs()`, `split()` and
-`REFERENCE_DATASET` here, and the metrics there.
+**The split is by group.** Rows that belong together (the rows of one trip,
+one site, one patient) are held out together. A row-level split leaves most of
+every "held-out" group in the training set and flatters the score; keep a
+grouped split in your own contract whenever rows are not independent.
 """
 
 from __future__ import annotations
@@ -39,21 +41,13 @@ import pandas as pd
 # Columns
 # ---------------------------------------------------------------------------
 
-TARGET = "energy_rate_gge"
+TARGET = "y"
 
-# Identifies the trip a link belongs to, and orders links within it.
-JOURNEY = "journey_id"
-ORDER = "link_start_time"
+# Identifies the group a row belongs to; a group is wholly in train or in test.
+GROUP = "group_id"
 
-# What is known about a link at inference time (see domain.md).
-LINK_COLUMNS: tuple[str, ...] = ("speed_mph", "grade_percent", "miles")
-
-# One link of lookback: the same columns for the previous link of the trip,
-# zero when there is none, and a flag saying which case it is.
-PREV_COLUMNS: tuple[str, ...] = tuple(f"prev_{c}" for c in LINK_COLUMNS)
-HAS_PREV = "has_prev"
-
-INPUT_COLUMNS: tuple[str, ...] = (*LINK_COLUMNS, *PREV_COLUMNS, HAS_PREV)
+# What is known about a row at inference time (see domain.md).
+INPUT_COLUMNS: tuple[str, ...] = ("x1", "x2", "x3")
 
 # ---------------------------------------------------------------------------
 # Data
@@ -61,8 +55,9 @@ INPUT_COLUMNS: tuple[str, ...] = (*LINK_COLUMNS, *PREV_COLUMNS, HAS_PREV)
 
 DATA_DIR = Path("data")
 
-# The dataset a tree without a `session.toml` trains on.
-REFERENCE_DATASET = "2017_Chevy_Bolt"
+# The dataset a tree without a `session.toml` trains on. `pixi run example-data`
+# writes it (see data/README.md).
+REFERENCE_DATASET = "example"
 TEST_SIZE = 0.2
 SPLIT_SEED = 42
 
@@ -72,21 +67,21 @@ def data_path(dataset_id: str) -> Path:
 
 
 def load(dataset_id: str) -> pd.DataFrame:
-    """Every row of a dataset, ordered by journey and then by time."""
+    """Every row of a dataset, ordered by group (row order kept within one)."""
     df = pd.read_parquet(data_path(dataset_id))
-    return df.sort_values([JOURNEY, ORDER]).reset_index(drop=True)
+    return df.sort_values(GROUP, kind="stable").reset_index(drop=True)
 
 
 def split(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Split into (train, test) by journey: a trip is wholly in one or the other.
+    """Split into (train, test) by group: a group is wholly in one or the other.
 
-    The draw is made over the sorted unique journey ids, so it depends only on
-    which journeys exist, not on row order.
+    The draw is made over the sorted unique group ids, so it depends only on
+    which groups exist, not on row order.
     """
-    journeys = np.sort(df[JOURNEY].unique())
+    groups = np.sort(df[GROUP].unique())
     rng = np.random.default_rng(SPLIT_SEED)
-    held_out = journeys[rng.random(len(journeys)) < TEST_SIZE]
-    mask = df[JOURNEY].isin(held_out).to_numpy()
+    held_out = groups[rng.random(len(groups)) < TEST_SIZE]
+    mask = df[GROUP].isin(held_out).to_numpy()
     return df[~mask].reset_index(drop=True), df[mask].reset_index(drop=True)
 
 
@@ -99,31 +94,8 @@ def load_test(dataset_id: str) -> pd.DataFrame:
 
 
 def build_inputs(df: pd.DataFrame) -> np.ndarray:
-    """The model's input matrix for `df`, one row per link, in `df`'s row order.
-
-    The previous link is found by journey and time, whatever order the rows
-    arrive in. A frame without journey columns is treated as unrelated single
-    links, none of which has a previous link; synthetic sweeps use that.
-    """
-    out = pd.DataFrame(index=df.index)
-    for column in LINK_COLUMNS:
-        out[column] = df[column].astype("float32")
-
-    if JOURNEY in df.columns and ORDER in df.columns:
-        ordered = df.sort_values([JOURNEY, ORDER], kind="stable")
-        previous = ordered.groupby(JOURNEY, sort=False)[list(LINK_COLUMNS)].shift(1)
-        has_prev = previous[LINK_COLUMNS[0]].notna()
-        previous = previous.fillna(0.0)
-        for column, prev_column in zip(LINK_COLUMNS, PREV_COLUMNS, strict=True):
-            # Assignment aligns on the index, restoring `df`'s row order.
-            out[prev_column] = previous[column].astype("float32")
-        out[HAS_PREV] = has_prev.astype("float32")
-    else:
-        for prev_column in PREV_COLUMNS:
-            out[prev_column] = np.float32(0.0)
-        out[HAS_PREV] = np.float32(0.0)
-
-    return out[list(INPUT_COLUMNS)].to_numpy(dtype=np.float32)
+    """The model's input matrix for `df`, one row per row of `df`, in its order."""
+    return df[list(INPUT_COLUMNS)].to_numpy(dtype=np.float32)
 
 
 def column_indices(names: list[str] | tuple[str, ...]) -> list[int]:

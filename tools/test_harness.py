@@ -172,15 +172,15 @@ class ReportByDatasetTests(unittest.TestCase):
         return buffer.getvalue().strip().splitlines()
 
     def test_one_dataset_is_not_restated(self) -> None:
-        lines = self._lines({"bolt": {"rmse": 0.5}})
+        lines = self._lines({"site_a": {"rmse": 0.5}})
         self.assertEqual([line.split(": ")[0] for line in lines], ["metrics", "meta"])
 
     def test_several_datasets_report_the_mean_and_each_one(self) -> None:
-        lines = self._lines({"bolt": {"rmse": 0.2}, "leaf": {"rmse": 0.4}})
+        lines = self._lines({"site_a": {"rmse": 0.2}, "site_b": {"rmse": 0.4}})
         parsed = {k: json.loads(v) for k, v in (line.split(": ", 1) for line in lines)}
         self.assertAlmostEqual(parsed["metrics"]["rmse"], 0.3)
         self.assertEqual(
-            parsed["by_dataset"], {"bolt": {"rmse": 0.2}, "leaf": {"rmse": 0.4}}
+            parsed["by_dataset"], {"site_a": {"rmse": 0.2}, "site_b": {"rmse": 0.4}}
         )
 
 

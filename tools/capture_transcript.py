@@ -260,7 +260,9 @@ def render(tag: str, tree_root: Path, project_dir: Path, result: dict) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--tag", required=True, help="Session tag (e.g. bev-apr23).")
+    parser.add_argument(
+        "--tag", required=True, help="Session tag (e.g. example-apr23)."
+    )
     parser.add_argument(
         "--tree-dir", type=Path, default=Path.cwd(), help="Tree root. Defaults to CWD."
     )

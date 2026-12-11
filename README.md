@@ -8,9 +8,11 @@ reverting what doesn't — committing every experiment and logging its reasoning
 A session can be run by hand, or many can run at once, unattended, on a shared machine or a
 Slurm cluster (see [Studies](#studies-many-sessions-at-once)).
 
-The reference problem is RouteE vehicle energy prediction: predict per-link energy consumption
-for use inside a shortest-path router. Adapting it to your own problem means editing four files
-(see [Adapting it](#adapting-it)).
+The template holds what any such study shares: the experiment protocol, the time budget, the
+hand-off of a trained model to a separate validator, the session supervisor, and the tools to run
+many sessions. It carries no real problem. It ships a small synthetic **example problem** so that
+it runs end to end, and a study brings its own problem by replacing four files in an overlay (see
+[Adapting it](#adapting-it)).
 
 ## Repo layout
 
@@ -37,12 +39,20 @@ follows `contract.py`.
 
 `harness.py`, `contract.py` and `validator/` are fixed. `train.py` never computes its own score:
 the harness hands each model file to the validator, which builds the inputs itself, runs the
-model on held-out trips, and returns the metrics. The validator runs as a separate process whose
+model on held-out rows, and returns the metrics. The validator runs as a separate process whose
 whole interface is "dataset id and model bytes in, JSON out", so it can later move to a server
 that holds the held-out data where a session cannot read it (`AUTORESEARCH_VALIDATOR` is
 reserved for its URL; only the local validator exists today).
 
 ## Quickstart
+
+### 0. Make the example dataset
+
+```bash
+pixi run example-data      # writes data/processed/example.parquet
+```
+
+A study links its own data directory in instead (see [data/README.md](data/README.md)).
 
 ### 1. Create an isolated tree
 
@@ -50,7 +60,7 @@ Every run happens in a fresh git repo (a "tree") with exactly one commit, so the
 prior sessions through `git log --all` or an inherited `learnings.md`.
 
 ```bash
-tools/new_tree.sh ../bev-run-01
+tools/new_tree.sh ../example-run-01
 ```
 
 The tree symlinks `data/` back to this template's copy, so a checkout of any historical
@@ -78,7 +88,7 @@ their files still read `0.1.0`.
 ### 2. Run a session
 
 ```bash
-cd ../bev-run-01
+cd ../example-run-01
 claude
 # then: "Have a look at program.md and let's kick off a new experiment session"
 ```
@@ -90,8 +100,8 @@ To run the same tree with nobody attending, give it a session file and start the
 instead (this is what a study does for every session):
 
 ```bash
-tools/new_tree.sh ../bev-run-01 --session-file my-session.toml
-cd ../bev-run-01 && pixi run python tools/run_session.py
+tools/new_tree.sh ../example-run-01 --session-file my-session.toml
+cd ../example-run-01 && pixi run python tools/run_session.py
 ```
 
 ### 3. Read the results
@@ -102,10 +112,10 @@ and the commit hash are recorded with every result:
 ```bash
 git log --oneline                          # every experiment, in order
 git show <hash>                            # the change itself
-cat results/results-bev-may8.tsv           # the metrics, one row per experiment
-cat results/experiments-bev-may8.jsonl     # hypothesis, observation, reasoning
-cat results/usage-by-exp-bev-may8.jsonl    # what each experiment cost, per model
-cat results/transcript-audit-bev-may8.md   # how the session actually ran
+cat results/results-example-may8.tsv           # the metrics, one row per experiment
+cat results/experiments-example-may8.jsonl     # hypothesis, observation, reasoning
+cat results/usage-by-exp-example-may8.jsonl    # what each experiment cost, per model
+cat results/transcript-audit-example-may8.md   # how the session actually ran
 ```
 
 ## Studies: many sessions at once
@@ -114,10 +124,10 @@ A study is a manifest listing sessions, the agent that runs them, and where they
 [`study/example-study.toml`](study/example-study.toml).
 
 ```bash
-pixi run study create ~/studies/bev-fleet/study.toml    # one tree per session, under runs_dir
-pixi run study launch ~/studies/bev-fleet/study.toml    # preflight, then start them
-pixi run study status ~/studies/bev-fleet/study.toml    # state, experiments, current best
-pixi run study stop   ~/studies/bev-fleet/study.toml    # each session closes and commits first
+pixi run study create ~/studies/my-study/study.toml    # one tree per session, under runs_dir
+pixi run study launch ~/studies/my-study/study.toml    # preflight, then start them
+pixi run study status ~/studies/my-study/study.toml    # state, experiments, current best
+pixi run study stop   ~/studies/my-study/study.toml    # each session closes and commits first
 ```
 
 `launch --dry-run` shows what would start. `--only NAME ...` limits any command to some sessions.
@@ -128,23 +138,28 @@ reboot. A resumed session keeps its original deadline.
 
 ```toml
 [[sessions]] # one session per dataset: each finds its own model
-name = "bev"
+name = "site"
 fanout = true
-datasets = ["2017_Chevy_Bolt", "2016_Nissan_Leaf"]
+datasets = ["site_a", "site_b"]
 
 [[sessions]] # one session over both: every experiment is trained and
-name = "bev-shared" # scored on each, looking for a recipe that holds across them
-datasets = ["2017_Chevy_Bolt", "2016_Nissan_Leaf"]
+name = "shared" # scored on each, looking for a recipe that holds across them
+datasets = ["site_a", "site_b"]
 ```
 
 In a multi-dataset session the `metrics:` line is the mean across datasets and `by_dataset:`
 carries each one; `domain.md` says how a keep is judged. `train_one(dataset_id)` is told which
-dataset it is fitting, so one `train.py` can still build different models for different vehicles.
-Each dataset gets its own time budget, so an experiment costs (datasets × budget).
+dataset it is fitting, so one `train.py` can still build different models for different datasets.
+Each dataset gets its own time budget, so an experiment costs (datasets × budget). The mean is a
+plain mean: if the datasets' targets differ in scale, give the study a scale-free metric (an
+error relative to the size of the target) and judge keeps on it, or the dataset with the largest
+values decides every keep.
 
-`overlay = "dir"` in the manifest lays study-specific files over the scaffold in every tree: a
-`domain.md`, a starting `train.py`, a `validator/metrics.py` with physics checks. It is committed
-as a second commit, so `git show scaffold` in a tree is exactly what the study added.
+`overlay = "dir"` in the manifest lays study-specific files over the scaffold in every tree: its
+`contract.py`, `validator/metrics.py`, `domain.md`, a starting `train.py`, and tests of its own
+(see [Adapting it](#adapting-it)). It is committed as a second commit, so `git show scaffold` in a
+tree is exactly what the study added. The fixed-file check at the end of a session compares
+against the `scaffold` tag, so the overlay's versions are the ones a session may not change.
 
 ### The agent, and never waiting for a login
 
@@ -187,14 +202,21 @@ parallel, and the budget clock starts when a run's turn does. `gpu = "shared"` l
 
 **`backend = "slurm"`**: one `sbatch` job per session, options from `[compute.slurm]`. Run
 `create` and `launch` on a login node, with the key or token exported in that shell (jobs inherit
-the environment). Before a first real run, check with a short session that compute nodes can see
+the environment).
+
+`pixi.toml` declares a CUDA 12 driver so that linux-64 gets the GPU build of PyTorch, and pixi
+refuses to run at all on a machine without one, such as a CPU-only login node:
+`unsupported-platform ... Unsatisfied requirements: __cuda`. There, export
+`CONDA_OVERRIDE_CUDA=12.0` before `pixi run study ...`. The variable is inherited by the batch
+jobs, where it is harmless on GPU nodes. Before a first real run, check with a short session that compute nodes can see
 `claude`, `pixi`, `git-lfs` and the proxy.
 
 ## How scoring works
 
 The validator returns a dict of named metrics for each model file, and that dict is the single
-source of truth for what the metrics are. Held-out data is whole trips: the split in
-`contract.py` is by journey, so no link of a test trip is seen in training.
+source of truth for what the metrics are. Which rows are held out is `contract.split()`; the
+example holds out whole groups, so no row of a test group is seen in training, and a study's
+contract should do the same whenever its rows are not independent.
 
 ## Token cost and transcripts
 
@@ -229,23 +251,26 @@ Three consequences worth knowing up front:
 
 ## Adapting it
 
-Four files, in this order:
+Everything specific to a problem lives in four files. A study replaces them in its overlay rather
+than forking the template, so it can move to a new template release by changing a tag:
 
-1. **`contract.py`** — the inputs a model receives (`INPUT_COLUMNS`, `build_inputs()`), the
-   target, the split, and `REFERENCE_DATASET` (what a tree with no `session.toml` trains on).
-   Together with `validator/metrics.py` it holds everything specific to the problem; nothing
-   else in the template names a column or a dataset.
-2. **`validator/metrics.py`** — define your metrics in `evaluate()`, and any checks that need the
-   model itself in `checks()`. Everything downstream follows from the keys they return.
+1. **`contract.py`** — the target, the inputs a model receives (`INPUT_COLUMNS`,
+   `build_inputs()`), how a dataset is read (`load()`), which rows are held out (`split()`), and
+   `REFERENCE_DATASET` (what a tree with no `session.toml` trains on). The harness, the
+   validator's loader and the session machinery read only these names.
+2. **`validator/metrics.py`** — `score_predictions(test_df, predicted)` returns the metrics, and
+   `checks()` any that need the model itself. Everything downstream follows from the keys they
+   return.
 3. **`domain.md`** — describe the problem; the constraints (what the model will and won't have
    available in deployment, and what it must not do to the data); and what counts as better.
 4. **`train.py`** — a working baseline for your problem. Keep it simple; it is a starting point
    the agent will replace, not a finished model. Fit something in `train_one(dataset_id)` and
    save it as ONNX. The agent is free to restructure the whole file.
 
+Replace `tools/test_contract.py` with tests of the new contract and metrics; the template's
+other tests, `tools/test_validator.py` included, do not depend on the problem.
+
 The time budget is in `harness.py`. `program.md` is domain-agnostic and should not need editing.
-For a study that only changes some of these, put the changed files in an overlay rather than
-forking the template.
 
 ## Development
 

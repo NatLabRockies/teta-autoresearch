@@ -1,9 +1,19 @@
 """What "better" means (fixed, do not modify).
 
-`evaluate()` returns a dict of named metrics, and that dict is the single
-source of truth for what the metrics are. `checks()` is the place for tests
-that need the model itself rather than its predictions on held-out rows, such
-as physical plausibility over a synthetic sweep.
+**This file is the example problem's metrics.** A study replaces it, in its
+overlay, alongside `contract.py` and `domain.md`. The validator reads only
+`score_predictions()` and `checks()`.
+
+`score_predictions()` returns a dict of named metrics, and that dict is the
+single source of truth for what the metrics are: whatever keys it returns are
+what every result reports. `checks()` is the place for tests that need the
+model itself rather than its predictions on held-out rows, such as physical
+plausibility over a synthetic sweep.
+
+A study whose sessions span several datasets should report at least one
+scale-free metric (an error relative to the size of the target): the
+`metrics:` line of such a session is a plain mean across datasets, and in
+absolute units the dataset with the largest values outweighs the rest.
 """
 
 from __future__ import annotations
@@ -21,66 +31,38 @@ Predict = Callable[[pd.DataFrame], np.ndarray]
 
 
 def rmse(actual: np.ndarray, predicted: np.ndarray) -> float:
-    """Link-level root mean squared error on energy_rate_gge (GGE/mile)."""
+    """Root mean squared error, in the target's units."""
     return float(np.sqrt(np.mean((actual - predicted) ** 2)))
 
 
-def trip_rmse(
-    actual: np.ndarray,
-    predicted: np.ndarray,
-    journey_id: np.ndarray,
-    miles: np.ndarray,
-) -> float:
-    """Trip total-energy RMSE in GGE.
-
-    For each trip j: trip_gge = sum_i(rate_i * miles_i) over the links of j.
-    Returns sqrt(mean((actual_trip_gge - pred_trip_gge)^2)) across trips.
-    """
-    df = pd.DataFrame(
-        {
-            "journey_id": journey_id,
-            "actual_gge": np.asarray(actual) * np.asarray(miles),
-            "pred_gge": np.asarray(predicted) * np.asarray(miles),
-        }
-    )
-    trip = df.groupby("journey_id", sort=False)[["actual_gge", "pred_gge"]].sum()
-    diff = trip["actual_gge"].to_numpy() - trip["pred_gge"].to_numpy()
-    return float(np.sqrt(np.mean(diff**2)))
+def mae(actual: np.ndarray, predicted: np.ndarray) -> float:
+    """Mean absolute error, in the target's units."""
+    return float(np.mean(np.abs(actual - predicted)))
 
 
-def evaluate(
-    actual: np.ndarray,
-    predicted: np.ndarray,
-    *,
-    journey_id: np.ndarray,
-    miles: np.ndarray,
-) -> dict[str, float]:
-    """Accuracy on held-out rows: link-level and trip-level RMSE.
-
-    `journey_id` and `miles` must align 1:1 with `actual` / `predicted`.
-    """
-    return {
-        "rmse": rmse(actual, predicted),
-        "trip_rmse": trip_rmse(actual, predicted, journey_id, miles),
-    }
+def evaluate(actual: np.ndarray, predicted: np.ndarray) -> dict[str, float]:
+    """Accuracy on held-out rows."""
+    return {"rmse": rmse(actual, predicted), "mae": mae(actual, predicted)}
 
 
 def checks(predict: Predict, dataset_id: str) -> tuple[dict[str, float], str]:
     """Model-level checks beyond held-out accuracy. Returns (metrics, detail).
 
-    The metrics are merged into the result next to `evaluate()`'s; the detail
-    is free text for the run log. The reference problem has none. A study that
-    needs them (e.g. physics bounds built from `data/vehicles/<id>.toml`)
-    replaces this function in its overlay.
+    The metrics are merged into the result next to `score_predictions()`'s;
+    the detail is free text for the run log. The example problem has none.
     """
     del predict, dataset_id
     return {}, ""
 
 
 def score_predictions(test_df: pd.DataFrame, predicted: np.ndarray) -> dict[str, float]:
+    """The metrics for one dataset's held-out rows and the model's predictions.
+
+    `test_df` is the whole held-out frame, so a study's metrics may use any of
+    its columns (a group id for group-level totals, a weight), not only the
+    target.
+    """
     return evaluate(
         test_df[contract.TARGET].to_numpy(dtype=np.float64),
         np.asarray(predicted, dtype=np.float64),
-        journey_id=test_df[contract.JOURNEY].to_numpy(),
-        miles=test_df["miles"].to_numpy(dtype=np.float64),
     )

@@ -4,43 +4,39 @@ The datasets are **not committed** to this repository — `data/raw/` and `data/
 gitignored. A dataset is one file, named by its id:
 
 ```
-data/processed/<dataset>.parquet        e.g. data/processed/2017_Chevy_Bolt.parquet
-data/vehicles/<dataset>.toml            optional: per-dataset constants (see below)
+data/processed/<dataset>.parquet        e.g. data/processed/example.parquet
 ```
 
-A tree without a `session.toml` trains on `2017_Chevy_Bolt`; otherwise the session's `datasets`
-list names the files it uses. You need to put them there before a session can run.
+A tree without a `session.toml` trains on `contract.REFERENCE_DATASET`; otherwise the session's
+`datasets` list names the files it uses. They must be in place before a session can run.
 
-`data/vehicles/` is a convention, not something the template reads: a study whose checks or
-models need per-vehicle constants (mass, drag, efficiencies from the FASTSim file) keeps them
-there, where both its `train.py` and its validator checks can load them by dataset id.
+What the columns are is up to `contract.py`: it reads the file (`load`), says which rows are held
+out (`split`) and which columns a model receives (`build_inputs`). Nothing else in the template
+names a column. A study may keep other per-dataset files under `data/` (constants its checks or
+models need, keyed by dataset id); the template reads none of them.
 
-## What the reference dataset is
+## The example dataset
 
-Simulated 1 Hz drive-cycle traces for a 2017 Chevy Bolt, aggregated from point-level vehicle
-dynamics up to the road-segment ("link") level. One row per link.
+```bash
+pixi run example-data
+```
 
-| column            | meaning                                                    |
-| ----------------- | ---------------------------------------------------------- |
-| `journey_id`      | identifies the trip a link belongs to                      |
-| `link_start_time` | orders links within a journey                              |
-| `speed_mph`       | average speed over the link                                |
-| `grade_percent`   | average road gradient over the link                        |
-| `miles`           | link distance                                              |
-| `time_seconds`    | link traversal time                                        |
-| `geometry`        | link geometry, WKB, EPSG:4326                              |
-| `energy_rate_gge` | **target** — energy per mile in gasoline-gallon-equivalent |
+writes `data/processed/example.parquet`: a synthetic regression from
+[`tools/make_example_data.py`](../tools/make_example_data.py), so the template and a fresh tree
+run end to end before a study supplies real data.
 
-`energy_rate_gge` can be negative for a BEV (regenerative braking).
+| column     | meaning                                                  |
+| ---------- | -------------------------------------------------------- |
+| `group_id` | the group a row belongs to; groups are held out together |
+| `x1`       | input                                                    |
+| `x2`       | input                                                    |
+| `x3`       | input                                                    |
+| `y`        | **target**                                               |
 
-`journey_id` and `miles` are load-bearing beyond being features: the validator needs both to
-compute trip-level totals, and `contract.py` splits train from test by `journey_id` and finds
-each link's previous link by `journey_id` and `link_start_time`.
+## A study's data
 
-## Using your own data
-
-Any parquet with the columns above will work. At minimum you need `journey_id`,
-`link_start_time`, the columns in `contract.LINK_COLUMNS`, and the target. If your problem has a
-different shape, change `contract.py` to say what a model receives, `validator/metrics.py` to
-define the metrics that matter, and `domain.md` to describe the constraints — the protocol in
-`program.md` follows from those and needs no edits.
+A study links its own directory in as every tree's `data/` (`[study] data` in the manifest, or
+`tools/new_tree.sh --data DIR`), with its datasets under `processed/`, and replaces
+`contract.py`, `validator/metrics.py` and `domain.md` in its overlay to describe them. Keep that
+directory outside any git repository: a tree that can reach a repo through `data/` can read the
+repo's history.
