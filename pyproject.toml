@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "teta-autoresearch"
-version = "0.3.0"
+version = "0.4.0"
 license = "BSD-3-Clause"
 description = "Template for LLM-agent-driven autoresearch experiments."
 requires-python = ">=3.13"
