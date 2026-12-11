@@ -11,7 +11,8 @@ format = "ruff format --check"
 format_fix = "ruff format"
 dprint = "dprint check"
 dprint_fix = "dprint fmt"
-test = "python -m unittest discover -s tools -t . -p 'test_*.py'"
+test = "python -m unittest discover -s . -t . -p 'test_*.py'"
+study = "python -m study.cli"
 check = { depends-on = ["mypy", "lint", "format", "dprint", "test"] }
 fix = { depends-on = ["format_fix", "dprint_fix"] }
 
@@ -29,6 +30,10 @@ dprint = ">=0.50.0,<0.51"
 ruff = ">=0.15.10,<0.16"
 pandas-stubs = ">=3.0.0.260204,<4"
 shapely = ">=2.1.2,<3"
+onnx = ">=1.23.2,<2"
+onnxruntime = ">=1.31.1,<2"
+skl2onnx = ">=1.21.0,<2"
+onnxscript = ">=0.7.2,<0.8"
 
 # PyTorch: GPU build on linux-64 (via the conda-forge `pytorch-gpu` metapackage),
 # CPU build elsewhere. The `[system-requirements]` cuda entry tells pixi the

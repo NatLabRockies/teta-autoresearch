@@ -1,15 +1,10 @@
-import time
-
-import numpy as np
-import pandas as pd
+from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestRegressor
+from sklearn.pipeline import Pipeline
+from skl2onnx import to_onnx
 
-from harness import (
-    evaluate,
-    report,
-    run_with_budget,
-    train_test_split,
-)
+import contract
+import harness
 
 # --- shared defaults ---
 # A coarse label for the kind of model below — "RandomForest", "MLP", "CNN",
@@ -17,25 +12,18 @@ from harness import (
 # grouped by family afterwards. Keep it matched to what `build_model` returns.
 MODEL_FAMILY = "RandomForest"
 
+# The contract inputs this model uses (see `contract.INPUT_COLUMNS`). The ONNX
+# graph always takes all of them; the selection happens inside the graph.
 LINK_FEATURES = [
     "speed_mph",
     "grade_percent",
     "miles",
 ]
 
-TARGET = "energy_rate_gge"
-
-# --- data config ---
-DATA_PATH = "data/processed/2017_Chevy_Bolt.parquet"
+ONNX_OPSET = 17
 
 
-def load_data() -> pd.DataFrame:
-    df = pd.read_parquet(DATA_PATH)
-    # sort by journey and time
-    return df.sort_values(["journey_id", "link_start_time"])
-
-
-def build_model() -> RandomForestRegressor:
+def build_model() -> Pipeline:
     model_params = {
         "n_estimators": 20,
         "max_depth": 10,
@@ -43,36 +31,30 @@ def build_model() -> RandomForestRegressor:
         "random_state": 52,
         "n_jobs": -1,  # use all cores
     }
-    return RandomForestRegressor(**model_params)
-
-
-def train_model() -> dict[str, float]:
-    """Train and evaluate. Returns results dict."""
-    t0 = time.time()
-
-    df = load_data()
-    train_df, test_df = train_test_split(df, test_size=0.2, random_seed=42)
-
-    y_train = train_df[TARGET].to_numpy(dtype=np.float32)
-    y_test = test_df[TARGET].to_numpy(dtype=np.float32)
-    journey_id_te = test_df["journey_id"].to_numpy()
-    miles_te = test_df["miles"].to_numpy(dtype=np.float32)
-
-    model = build_model()
-    model.fit(train_df[LINK_FEATURES], y_train)
-    predicted = model.predict(test_df[LINK_FEATURES])
-
-    results = evaluate(y_test, predicted, journey_id=journey_id_te, miles=miles_te)
-
-    report(
-        results,
-        model_family=MODEL_FAMILY,
-        features=LINK_FEATURES,
-        total_seconds=time.time() - t0,
+    select = ColumnTransformer(
+        [("keep", "passthrough", contract.column_indices(LINK_FEATURES))]
+    )
+    return Pipeline(
+        [("select", select), ("model", RandomForestRegressor(**model_params))]
     )
 
-    return results
+
+def train_one(dataset_id: str) -> None:
+    """Fit a model on one dataset and leave it at `harness.model_path(dataset_id)`.
+
+    Called once per dataset in the session. Scoring is not done here: the
+    harness hands the saved model to the validator.
+    """
+    train_df = contract.load_train(dataset_id)
+    x_train = contract.build_inputs(train_df)
+    y_train = train_df[contract.TARGET].to_numpy(dtype="float32")
+
+    model = build_model()
+    model.fit(x_train, y_train)
+
+    onnx_model = to_onnx(model, x_train[:1], target_opset=ONNX_OPSET)
+    harness.model_path(dataset_id).write_bytes(onnx_model.SerializeToString())
 
 
 if __name__ == "__main__":
-    run_with_budget(train_model)
+    harness.run(train_one, model_family=MODEL_FAMILY, features=LINK_FEATURES)

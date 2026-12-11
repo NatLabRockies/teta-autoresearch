@@ -12,13 +12,24 @@
 #                     as v0.2.0, or v0.2.0-3-gabc1234 if HEAD is past the tag
 #
 # Usage:
-#   tools/new_tree.sh <target-dir> [--data DIR] [--allow-dirty]
+#   tools/new_tree.sh <target-dir> [--data DIR] [--session-file FILE]
+#                     [--overlay DIR] [--allow-dirty]
 #
 #   --data DIR       dataset directory to link as the tree's data/
 #                    (default: this template's data/). Point it somewhere
 #                    outside any git repo: if data/ resolves inside one,
 #                    `git -C data log` exposes that repo's whole history
 #                    from inside the tree.
+#   --session-file FILE
+#                    becomes the tree's session.toml: the session's tag,
+#                    datasets, limits and agent (see README.md). Needed for an
+#                    unattended session; `study create` writes one per session.
+#                    Without it the tree is for an interactive session on the
+#                    reference dataset.
+#   --overlay DIR    study-specific files to lay over the scaffold, at the same
+#                    relative paths (a domain.md, a starting train.py, checks
+#                    for the validator). Committed as a second commit, so the
+#                    difference from the template is one `git show`.
 #   --allow-dirty    create the tree even though tracked template files have
 #                    uncommitted changes. The tree copies working-tree content,
 #                    so it then no longer matches TEMPLATE_COMMIT;
@@ -31,6 +42,8 @@ TEMPLATE_DIR="$(cd -- "${SCRIPT_DIR}/.." &>/dev/null && pwd)"
 
 TARGET=""
 DATA_DIR=""
+SESSION_FILE=""
+OVERLAY_DIR=""
 ALLOW_DIRTY=0
 
 # Print the header comment block, whatever length it happens to be. A fixed
@@ -44,6 +57,12 @@ while [[ $# -gt 0 ]]; do
         --data)
             [[ $# -ge 2 ]] || { echo "--data needs a directory" >&2; exit 1; }
         DATA_DIR="$2"; shift 2 ;;
+        --session-file)
+            [[ $# -ge 2 ]] || { echo "--session-file needs a file" >&2; exit 1; }
+        SESSION_FILE="$2"; shift 2 ;;
+        --overlay)
+            [[ $# -ge 2 ]] || { echo "--overlay needs a directory" >&2; exit 1; }
+        OVERLAY_DIR="$2"; shift 2 ;;
         --allow-dirty)
         ALLOW_DIRTY=1; shift ;;
         -h|--help)
@@ -115,11 +134,23 @@ else
     DATA_DIR="$TEMPLATE_DIR/data"
 fi
 
+if [[ -n "$SESSION_FILE" && ! -f "$SESSION_FILE" ]]; then
+    echo "no such file: $SESSION_FILE" >&2
+    exit 1
+fi
+if [[ -n "$OVERLAY_DIR" ]]; then
+    if [[ ! -d "$OVERLAY_DIR" ]]; then
+        echo "no such directory: $OVERLAY_DIR" >&2
+        exit 1
+    fi
+    OVERLAY_DIR="$(cd -- "$OVERLAY_DIR" && pwd)"
+fi
+
 mkdir -p "$TARGET"
 TARGET="$(cd -- "$TARGET" && pwd)"
 
 git -C "$TEMPLATE_DIR" ls-files -z \
-| grep -zvE '^(tools/new_tree\.sh|README\.md)$' \
+| grep -zvE '^(tools/new_tree\.sh|README\.md|study/.*)$' \
 | tar -C "$TEMPLATE_DIR" --null -T - -cf - \
 | tar -C "$TARGET" -xf -
 
@@ -147,6 +178,9 @@ TEMPLATE_SHA="$(git -C "$TEMPLATE_DIR" rev-parse HEAD)"
 TEMPLATE_VERSION="$(git -C "$TEMPLATE_DIR" describe --tags --always --dirty)"
 printf '%s\n' "$TEMPLATE_SHA" > "$TARGET/TEMPLATE_COMMIT"
 printf '%s\n' "$TEMPLATE_VERSION" > "$TARGET/TEMPLATE_VERSION"
+if [[ -n "$SESSION_FILE" ]]; then
+    cp "$SESSION_FILE" "$TARGET/session.toml"
+fi
 if ! git -C "$TEMPLATE_DIR" describe --tags --exact-match HEAD &>/dev/null; then
     echo "NOTE: template HEAD is not a tagged release (${TEMPLATE_VERSION})." >&2
     echo "      Tag it, or check out a tag, if this tree is for a study." >&2
@@ -160,8 +194,27 @@ git -C "$TARGET" lfs install --local &>/dev/null
 git -C "$TARGET" add -A
 git -C "$TARGET" commit -q -m "initial scaffold (from template ${TEMPLATE_VERSION} @${TEMPLATE_SHA:0:12})"
 
+if [[ -n "$OVERLAY_DIR" ]]; then
+    cp -R "$OVERLAY_DIR/." "$TARGET/"
+    git -C "$TARGET" add -A
+    if git -C "$TARGET" diff --cached --quiet; then
+        echo "NOTE: overlay ${OVERLAY_DIR} changed nothing." >&2
+    else
+        git -C "$TARGET" commit -q -m "study overlay (from ${OVERLAY_DIR})"
+    fi
+fi
+
+# Marks what the session was given. tools/run_session.py compares the fixed
+# files against this when the session ends.
+git -C "$TARGET" tag scaffold
+
 echo "tree ready: $TARGET"
 echo "  template  : ${TEMPLATE_DIR} @ ${TEMPLATE_SHA} (${TEMPLATE_VERSION})"
 echo "  data      : ${DATA_DIR}"
+[[ -n "$OVERLAY_DIR" ]] && echo "  overlay   : ${OVERLAY_DIR}"
 echo
-echo "  cd $TARGET && claude"
+if [[ -n "$SESSION_FILE" ]]; then
+    echo "  cd $TARGET && pixi run python tools/run_session.py    # unattended"
+else
+    echo "  cd $TARGET && claude"
+fi

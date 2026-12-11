@@ -1,131 +1,24 @@
 """Tests for harness.py.
 
-`harness.py` is the fixed point: the split, the metrics, the time budget, and
-the report format. `evaluate` defines what "better" means for every experiment
-in every session, so it is the one thing in this repo that must not drift, and
-`report` is what puts a run's metadata into the results files — a session's
-record is only as trustworthy as these.
+`harness.py` is the fixed point: the time budget, the datasets, the hand-off
+to the validator, and the report format. `report` is what puts a run's result
+into the results files, and `run` is what guarantees every result came from
+the validator — a session's record is only as trustworthy as these.
 """
 
+import inspect
 import io
 import json
+import os
+import tempfile
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
 
-import numpy as np
-import pandas as pd
-
-from harness import (
-    evaluate,
-    report,
-    rmse,
-    run_with_budget,
-    train_test_split,
-    trip_rmse,
-)
-
-
-class RmseTests(unittest.TestCase):
-    def test_zero_when_exact(self) -> None:
-        actual = np.array([1.0, 2.0, 3.0])
-        self.assertEqual(rmse(actual, actual.copy()), 0.0)
-
-    def test_known_value(self) -> None:
-        # errors of +1, -1, +1, -1 -> sqrt(mean(1,1,1,1)) == 1.0
-        actual = np.array([1.0, 2.0, 3.0, 4.0])
-        predicted = np.array([2.0, 1.0, 4.0, 3.0])
-        self.assertAlmostEqual(rmse(actual, predicted), 1.0)
-
-
-class TripRmseTests(unittest.TestCase):
-    """Trip energy is sum(rate * miles) over the links of a journey."""
-
-    def test_hand_computed_two_journeys(self) -> None:
-        # journey A: 2 links, journey B: 2 links
-        journey_id = np.array(["A", "A", "B", "B"])
-        miles = np.array([2.0, 3.0, 1.0, 4.0])
-        actual = np.array([0.10, 0.20, 0.50, 0.25])
-        predicted = np.array([0.15, 0.20, 0.50, 0.20])
-
-        # A actual = 0.10*2 + 0.20*3 = 0.80 ; A pred = 0.15*2 + 0.20*3 = 0.90
-        # B actual = 0.50*1 + 0.25*4 = 1.50 ; B pred = 0.50*1 + 0.20*4 = 1.30
-        # diffs = -0.10, +0.20 -> sqrt(mean(0.01, 0.04)) = sqrt(0.025)
-        expected = float(np.sqrt(0.025))
-        self.assertAlmostEqual(
-            trip_rmse(actual, predicted, journey_id, miles), expected
-        )
-
-    def test_zero_when_exact(self) -> None:
-        journey_id = np.array(["A", "A", "B"])
-        miles = np.array([1.0, 2.0, 3.0])
-        actual = np.array([0.1, 0.2, 0.3])
-        self.assertEqual(trip_rmse(actual, actual.copy(), journey_id, miles), 0.0)
-
-    def test_offsetting_link_errors_cancel_within_a_trip(self) -> None:
-        """The bias/variance split that motivates tracking both metrics.
-
-        Two link errors of equal magnitude and opposite sign cancel in the
-        trip total, so trip_rmse is 0 while link rmse is not.
-        """
-        journey_id = np.array(["A", "A"])
-        miles = np.array([1.0, 1.0])
-        actual = np.array([0.10, 0.20])
-        predicted = np.array([0.15, 0.15])
-
-        self.assertAlmostEqual(trip_rmse(actual, predicted, journey_id, miles), 0.0)
-        self.assertGreater(rmse(actual, predicted), 0.0)
-
-    def test_journey_order_does_not_matter(self) -> None:
-        """Grouping is by id, not by adjacency — interleaved rows are fine."""
-        journey_id = np.array(["A", "B", "A", "B"])
-        miles = np.array([2.0, 1.0, 3.0, 4.0])
-        actual = np.array([0.10, 0.50, 0.20, 0.25])
-        predicted = np.array([0.15, 0.50, 0.20, 0.20])
-
-        expected = float(np.sqrt(0.025))
-        self.assertAlmostEqual(
-            trip_rmse(actual, predicted, journey_id, miles), expected
-        )
-
-
-class EvaluateTests(unittest.TestCase):
-    def test_returns_both_metrics(self) -> None:
-        journey_id = np.array(["A", "A", "B", "B"])
-        miles = np.array([2.0, 3.0, 1.0, 4.0])
-        actual = np.array([0.10, 0.20, 0.50, 0.25])
-        predicted = np.array([0.15, 0.20, 0.50, 0.20])
-
-        result = evaluate(actual, predicted, journey_id=journey_id, miles=miles)
-
-        self.assertEqual(set(result), {"rmse", "trip_rmse"})
-        self.assertAlmostEqual(result["rmse"], rmse(actual, predicted))
-        self.assertAlmostEqual(
-            result["trip_rmse"], trip_rmse(actual, predicted, journey_id, miles)
-        )
-
-    def test_journey_id_and_miles_are_keyword_only(self) -> None:
-        """Positional misuse must fail loudly rather than silently mis-score."""
-        arr = np.array([1.0, 2.0])
-        with self.assertRaises(TypeError):
-            evaluate(arr, arr, arr, arr)  # type: ignore[misc]
-
-
-class TrainTestSplitTests(unittest.TestCase):
-    def test_split_is_deterministic_and_total(self) -> None:
-        df = pd.DataFrame({"x": range(1000)})
-
-        train_a, test_a = train_test_split(df, test_size=0.2, random_seed=42)
-        train_b, test_b = train_test_split(df, test_size=0.2, random_seed=42)
-
-        self.assertEqual(len(train_a) + len(test_a), len(df))
-        self.assertEqual(list(test_a["x"]), list(test_b["x"]))
-        self.assertEqual(list(train_a["x"]), list(train_b["x"]))
-
-    def test_split_is_disjoint(self) -> None:
-        df = pd.DataFrame({"x": range(1000)})
-        train, test = train_test_split(df, test_size=0.2, random_seed=42)
-        self.assertEqual(set(train["x"]) & set(test["x"]), set())
+import harness
+from harness import aggregate, report, run_with_budget
 
 
 def _capture(
@@ -213,6 +106,18 @@ def _instant() -> None:
     """Returns immediately. Module-level so a spawned child can import it."""
 
 
+def _raises() -> None:
+    os._exit(3)
+
+
+def _writes_model(dataset_id: str) -> None:
+    harness.model_path(dataset_id).write_bytes(b"model for " + dataset_id.encode())
+
+
+def _writes_nothing(dataset_id: str) -> None:
+    del dataset_id
+
+
 def _far_over_budget() -> None:
     import time
 
@@ -223,8 +128,13 @@ class RunWithBudgetTests(unittest.TestCase):
     def test_completes_within_budget(self) -> None:
         buffer = io.StringIO()
         with redirect_stdout(buffer):
-            run_with_budget(_instant, 60)
+            finished = run_with_budget(_instant, 60)
+        self.assertTrue(finished)
         self.assertNotIn("timed out", buffer.getvalue())
+
+    def test_a_run_that_raises_did_not_finish(self) -> None:
+        with redirect_stderr(io.StringIO()):
+            self.assertFalse(run_with_budget(_raises, 60))
 
     def test_over_budget_run_is_killed_not_merely_reported(self) -> None:
         # The budget has to bound the wall clock: `program.md` counts an
@@ -234,20 +144,142 @@ class RunWithBudgetTests(unittest.TestCase):
         buffer = io.StringIO()
         started = time.monotonic()
         with redirect_stdout(buffer):
-            run_with_budget(_far_over_budget, 0.5)
+            finished = run_with_budget(_far_over_budget, 0.5)
+        self.assertFalse(finished)
         elapsed = time.monotonic() - started
         self.assertIn("timed out after 0.5s", buffer.getvalue())
         self.assertLess(elapsed, 30)
 
     def test_budget_defaults_to_the_fixed_one(self) -> None:
-        # `train.py` calls `run_with_budget(train_model)` with no number, so
-        # the budget cannot be changed from the file the agent edits.
-        import inspect
-
-        import harness
-
+        # `run()` calls `run_with_budget` with no number, so the budget cannot
+        # be changed from the file the agent edits.
         default = inspect.signature(harness.run_with_budget).parameters["seconds"]
         self.assertEqual(default.default, harness.TIME_BUDGET_SECONDS)
+
+
+class ReportByDatasetTests(unittest.TestCase):
+    def _lines(self, by_dataset: dict[str, dict[str, float]]) -> list[str]:
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            report(
+                aggregate(by_dataset),
+                model_family="MLP",
+                features=["a"],
+                total_seconds=1.0,
+                by_dataset=by_dataset,
+            )
+        return buffer.getvalue().strip().splitlines()
+
+    def test_one_dataset_is_not_restated(self) -> None:
+        lines = self._lines({"bolt": {"rmse": 0.5}})
+        self.assertEqual([line.split(": ")[0] for line in lines], ["metrics", "meta"])
+
+    def test_several_datasets_report_the_mean_and_each_one(self) -> None:
+        lines = self._lines({"bolt": {"rmse": 0.2}, "leaf": {"rmse": 0.4}})
+        parsed = {k: json.loads(v) for k, v in (line.split(": ", 1) for line in lines)}
+        self.assertAlmostEqual(parsed["metrics"]["rmse"], 0.3)
+        self.assertEqual(
+            parsed["by_dataset"], {"bolt": {"rmse": 0.2}, "leaf": {"rmse": 0.4}}
+        )
+
+
+class InTree(unittest.TestCase):
+    """Runs each test in an empty directory standing in for a tree."""
+
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        previous = Path.cwd()
+        os.chdir(scratch.name)
+        self.addCleanup(os.chdir, previous)
+
+
+class DatasetsTests(InTree):
+    def test_a_tree_without_a_session_file_uses_the_reference_dataset(self) -> None:
+        self.assertEqual(harness.datasets(), [harness.REFERENCE_DATASET])
+
+    def test_datasets_come_from_the_session_file(self) -> None:
+        Path("session.toml").write_text('tag = "t"\ndatasets = ["a", "b"]\n')
+        self.assertEqual(harness.datasets(), ["a", "b"])
+
+
+class RunTests(InTree):
+    """`run` is the only path from a trained model to a reported result."""
+
+    def _run(self, train_one, validate) -> tuple[str, str]:  # type: ignore[no-untyped-def]
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.object(harness, "validate", validate),
+            redirect_stdout(out),
+            redirect_stderr(err),
+        ):
+            harness.run(train_one, model_family="MLP", features=["a"])
+        return out.getvalue(), err.getvalue()
+
+    def test_every_dataset_is_trained_validated_and_reported(self) -> None:
+        Path("session.toml").write_text('tag = "t"\ndatasets = ["a", "b"]\n')
+        seen = []
+
+        def validate(dataset_id: str, path: Path) -> dict[str, float]:
+            seen.append((dataset_id, path.read_bytes()))
+            return {"rmse": 1.0 if dataset_id == "a" else 3.0}
+
+        out, _ = self._run(_writes_model, validate)
+        self.assertEqual(seen, [("a", b"model for a"), ("b", b"model for b")])
+        lines = dict(line.split(": ", 1) for line in out.strip().splitlines())
+        self.assertEqual(json.loads(lines["metrics"]), {"rmse": 2.0})
+        self.assertEqual(set(json.loads(lines["by_dataset"])), {"a", "b"})
+
+    def test_no_model_means_no_result(self) -> None:
+        out, err = self._run(_writes_nothing, lambda *_: {"rmse": 0.0})
+        self.assertEqual(out, "")
+        self.assertIn("no model", err)
+
+    def test_a_stale_model_is_never_scored(self) -> None:
+        # A model left by an earlier run must not stand in for a run that
+        # produced none.
+        harness.MODELS_DIR.mkdir()
+        harness.model_path(harness.REFERENCE_DATASET).write_bytes(b"old")
+        out, _ = self._run(_writes_nothing, lambda *_: {"rmse": 0.0})
+        self.assertEqual(out, "")
+
+    def test_a_rejected_model_means_no_result(self) -> None:
+        def validate(dataset_id: str, path: Path) -> dict[str, float]:
+            raise harness.ValidationError("bad model")
+
+        out, err = self._run(_writes_model, validate)
+        self.assertEqual(out, "")
+        self.assertIn("bad model", err)
+
+    def test_trainings_take_turns_on_a_shared_lock(self) -> None:
+        # With the lock held elsewhere, the run waits rather than training
+        # alongside whatever holds it.
+        import fcntl
+
+        lock = Path("train.lock")
+        with lock.open("a") as holder:
+            fcntl.flock(holder, fcntl.LOCK_EX)
+            with mock.patch.dict(os.environ, {harness.GPU_LOCK_ENV: str(lock)}):
+                slot = harness._training_slot()
+                import threading
+
+                entered = threading.Event()
+
+                def enter() -> None:
+                    with slot:
+                        entered.set()
+
+                thread = threading.Thread(target=enter)
+                thread.start()
+                self.assertFalse(entered.wait(1.5))
+                fcntl.flock(holder, fcntl.LOCK_UN)
+                self.assertTrue(entered.wait(5))
+                thread.join()
+
+    def test_an_unknown_validator_is_refused(self) -> None:
+        with mock.patch.dict(os.environ, {harness.VALIDATOR_ENV: "somewhere"}):
+            with self.assertRaises(harness.ValidationError):
+                harness.validate("a", Path("a.onnx"))
 
 
 if __name__ == "__main__":

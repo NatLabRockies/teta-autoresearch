@@ -1,0 +1,85 @@
+# A study: the sessions run to answer one question.
+#
+#   pixi run study create study/example-study.toml
+#   pixi run study launch study/example-study.toml
+#   pixi run study status study/example-study.toml
+#
+# Copy this file somewhere outside the template and edit it. Relative paths
+# are resolved against the manifest's own directory.
+
+[study]
+name = "example"
+# One tree per session is created here. Keep it outside any git repository.
+runs_dir = "~/autoresearch-runs/example"
+# Linked into every tree as data/. Holds processed/<dataset>.parquet and,
+# optionally, vehicles/<dataset>.toml.
+data = "~/data/routee-bev"
+# Optional: files laid over the scaffold in every tree (a domain.md, a starting
+# train.py, validator checks), committed as "study overlay".
+# overlay = "overlay"
+# Session tags are "<session name>-<tag_suffix>". Default: today's date, e.g. dec11.
+# tag_suffix = "dec11"
+
+# Who runs each session. A session may override any of this in [sessions.agent].
+[agent]
+runner = "claude-code"
+
+# Either a Claude subscription: the login stored on this machine, or, better
+# on a cluster and for many sessions, a `claude setup-token` token held in the
+# environment variable named here.
+auth = "subscription"
+# oauth_token_env = "CLAUDE_CODE_OAUTH_TOKEN"
+# model = "claude-fable-5-2"        # default: the subscription's default
+
+# Or an Anthropic-compatible proxy. The key is read from the named variable.
+# auth = "litellm"
+# base_url = "https://litellm.nlr.gov"
+# api_key_env = "LITELLM_API_KEY"
+# model = "<a model name the proxy serves>"
+# small_model = "<a cheaper one for the CLI's background calls>"   # default: model
+
+[limits]
+max_experiments = 50
+max_hours = 8
+# Minutes without any output or training activity before the agent is
+# restarted. Must be longer than the agent can legitimately stay silent.
+stall_minutes = 30
+
+[compute]
+backend = "local" # or "slurm"
+# local: how many sessions run at once.
+max_concurrent = 3
+# local: "exclusive" makes training runs take turns, so each gets the whole
+# GPU for its time budget; "shared" lets them overlap.
+gpu = "exclusive"
+# local: pin each session to its own block of cores.
+# cpus_per_session = 12
+
+# [compute.slurm]
+# account = "myaccount"
+# partition = "gpu-h100"
+# gres = "gpu:1"
+# cpus_per_task = 26
+# mem = "80G"
+# time = "09:00:00"                  # default: max_hours + 1h
+# extra = ["--mail-type=FAIL"]       # any further sbatch options
+# setup = ["module load git-lfs"]    # shell lines run before the session
+
+# One session, one dataset.
+[[sessions]]
+name = "bolt"
+datasets = ["2017_Chevy_Bolt"]
+
+# One session per dataset: each is free to find its own model.
+# [[sessions]]
+# name = "bev"
+# fanout = true
+# datasets = ["2017_Chevy_Bolt", "2016_Nissan_Leaf"]
+
+# One session over several datasets: every experiment is trained and scored on
+# all of them, looking for a recipe that holds across vehicles.
+# [[sessions]]
+# name = "bev-shared"
+# datasets = ["2017_Chevy_Bolt", "2016_Nissan_Leaf"]
+# brief = "Find one architecture for all BEVs; per-vehicle hyperparameters are fine."
+# max_hours = 12
