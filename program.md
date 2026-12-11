@@ -3,7 +3,7 @@
 This is an experiment to research better ML models. One session runs many experiments against a
 single scaffold, `train.py`, keeping the changes that help and reverting the ones that don't.
 
-Throughout this document `<tag>` is the session tag (e.g. `bev-may8`).
+Throughout this document `<tag>` is the session tag (e.g. `baseline-may8`).
 
 ## Session file
 
@@ -28,7 +28,7 @@ The `domain.md` defines the problem and the domain context — read it first and
 To set up a new experiment, work with the user (or, unattended, on your own) to:
 
 1. **Agree on a run tag**: use `tag` from `session.toml`. Without one, propose something short
-   and dated, e.g. `bev-may8`.
+   and dated, e.g. `baseline-may8`.
 1. **Read the in-scope files**: The repo is small. Read these for full context:
    - `domain.md` — problem definition, constraints, etc. Do not modify.
    - `learnings.md` — accumulated findings from previous sessions. Use it to avoid repeating
@@ -141,8 +141,8 @@ keep a change that only fits by going over.
 Once the script finishes it prints a summary like this:
 
 ```
-metrics: {"rmse": 0.03959, "trip_rmse": 0.421}
-meta: {"model_family": "RandomForest", "features": ["speed_mph", "grade_percent"], "total_seconds": 9.4}
+metrics: {"rmse": 0.03959, "mae": 0.0211}
+meta: {"model_family": "RandomForest", "features": ["x1", "x2"], "total_seconds": 9.4}
 ```
 
 Each line is a parse target, and each fact appears exactly once. `metrics:` contains exactly what
@@ -151,9 +151,9 @@ the validator returned. `meta:` contains everything about the run that is not a 
 A session with several datasets gets a third line, and its `metrics:` line is their mean:
 
 ```
-metrics: {"rmse": 0.03605, "trip_rmse": 0.4105}
-meta: {"model_family": "RandomForest", "features": ["speed_mph", "grade_percent"], "total_seconds": 19.1}
-by_dataset: {"2017_Chevy_Bolt": {"rmse": 0.03959, "trip_rmse": 0.421}, "2016_Nissan_Leaf": {"rmse": 0.03251, "trip_rmse": 0.4}}
+metrics: {"rmse": 0.03605, "mae": 0.0198}
+meta: {"model_family": "RandomForest", "features": ["x1", "x2"], "total_seconds": 19.1}
+by_dataset: {"site_a": {"rmse": 0.03959, "mae": 0.0211}, "site_b": {"rmse": 0.03251, "mae": 0.0185}}
 ```
 
 If any dataset fails (over budget, an error, no model file, a model the validator rejects), no
@@ -165,11 +165,11 @@ Tab-separated, NOT comma-separated. Columns are the commit and the model family,
 per metric in `metrics:` order, then status, features, and description:
 
 ```
-commit	model_family	rmse	trip_rmse	status	features	description
-a1b2c3d	RandomForest	0.039590	0.421000	keep	speed_mph,grade_percent	baseline
-b2c3d4e	RandomForest	0.035200	0.395000	keep	speed_mph,grade_percent	increase LR to 0.04 (both improved)
-c3d4e5f	MLP	0.034800	0.402000	discard	speed_mph,grade_percent	swap to a 2-layer MLP (rmse better, trip_rmse worse)
-d4e5f6g	MLP	0.000000	0.000000	crash	speed_mph,grade_percent	double model width (OOM)
+commit	model_family	rmse	mae	status	features	description
+a1b2c3d	RandomForest	0.039590	0.021100	keep	x1,x2	baseline
+b2c3d4e	RandomForest	0.035200	0.019500	keep	x1,x2	increase LR to 0.04 (both improved)
+c3d4e5f	MLP	0.034800	0.020200	discard	x1,x2	swap to a 2-layer MLP (rmse better, mae worse)
+d4e5f6g	MLP	0.000000	0.000000	crash	x1,x2	double model width (OOM)
 ```
 
 1. git commit hash (short, 7 chars)
@@ -196,13 +196,13 @@ structured reasoning record that captures _why_ experiments were tried and what 
   "started_at": "2026-05-08T19:16:32Z",
   "ended_at": "2026-05-08T19:24:59Z",
   "model_family": "MLP",
-  "features": ["speed_mph", "grade_percent", "miles"],
-  "metrics": { "rmse": 0.0130, "trip_rmse": 0.395 },
-  "best_before": { "rmse": 0.013419, "trip_rmse": 0.421 },
-  "delta_pct": { "rmse": -3.1, "trip_rmse": -6.2 },
+  "features": ["x1", "x2", "x3"],
+  "metrics": { "rmse": 0.0130, "mae": 0.0071 },
+  "best_before": { "rmse": 0.013419, "mae": 0.0076 },
+  "delta_pct": { "rmse": -3.1, "mae": -6.6 },
   "description": "widen the hidden layer 32 -> 64",
   "hypothesis": "the model is under-capacity; the training loss is still falling when the budget ends",
-  "observation": "both metrics improved, and trip_rmse moved considerably further than rmse",
+  "observation": "both metrics improved, and mae moved considerably further than rmse",
   "reasoning": "extra capacity helped, and the lopsided movement suggests the two metrics are limited by different things — worth probing next",
   "tags": ["architecture"]
 }

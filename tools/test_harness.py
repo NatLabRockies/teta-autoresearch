@@ -17,6 +17,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+import contract
 import harness
 from harness import aggregate, report, run_with_budget
 
@@ -196,7 +197,7 @@ class InTree(unittest.TestCase):
 
 class DatasetsTests(InTree):
     def test_a_tree_without_a_session_file_uses_the_reference_dataset(self) -> None:
-        self.assertEqual(harness.datasets(), [harness.REFERENCE_DATASET])
+        self.assertEqual(harness.datasets(), [contract.REFERENCE_DATASET])
 
     def test_datasets_come_from_the_session_file(self) -> None:
         Path("session.toml").write_text('tag = "t"\ndatasets = ["a", "b"]\n')
@@ -239,7 +240,7 @@ class RunTests(InTree):
         # A model left by an earlier run must not stand in for a run that
         # produced none.
         harness.MODELS_DIR.mkdir()
-        harness.model_path(harness.REFERENCE_DATASET).write_bytes(b"old")
+        harness.model_path(contract.REFERENCE_DATASET).write_bytes(b"old")
         out, _ = self._run(_writes_nothing, lambda *_: {"rmse": 0.0})
         self.assertEqual(out, "")
 

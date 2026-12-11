@@ -232,7 +232,9 @@ Three consequences worth knowing up front:
 Four files, in this order:
 
 1. **`contract.py`** — the inputs a model receives (`INPUT_COLUMNS`, `build_inputs()`), the
-   target, and the split.
+   target, the split, and `REFERENCE_DATASET` (what a tree with no `session.toml` trains on).
+   Together with `validator/metrics.py` it holds everything specific to the problem; nothing
+   else in the template names a column or a dataset.
 2. **`validator/metrics.py`** — define your metrics in `evaluate()`, and any checks that need the
    model itself in `checks()`. Everything downstream follows from the keys they return.
 3. **`domain.md`** — describe the problem; the constraints (what the model will and won't have

@@ -15,8 +15,8 @@ import pandas as pd
 
 import contract
 
-# Scores a frame of links (with at least `contract.LINK_COLUMNS`) and returns
-# one prediction of the target per row, in row order.
+# Scores a frame of rows (with whatever columns `contract.build_inputs` reads)
+# and returns one prediction of the target per row, in row order.
 Predict = Callable[[pd.DataFrame], np.ndarray]
 
 

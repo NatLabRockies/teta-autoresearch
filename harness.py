@@ -34,6 +34,8 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import contract
+
 # ---------------------------------------------------------------------------
 # Time budget (fixed, do not modify)
 # ---------------------------------------------------------------------------
@@ -56,9 +58,6 @@ _HEARTBEAT_SECONDS = 15
 SESSION_FILE = Path("session.toml")
 MODELS_DIR = Path("models")
 
-# The dataset a tree without a `session.toml` trains on.
-REFERENCE_DATASET = "2017_Chevy_Bolt"
-
 # Set by whatever launched the session, never by `train.py`.
 GPU_LOCK_ENV = "AUTORESEARCH_GPU_LOCK"
 VALIDATOR_ENV = "AUTORESEARCH_VALIDATOR"
@@ -79,7 +78,7 @@ def session() -> dict[str, Any]:
 def datasets() -> list[str]:
     """The dataset ids this session trains and is scored on, in order."""
     configured = session().get("datasets")
-    return list(configured) if configured else [REFERENCE_DATASET]
+    return list(configured) if configured else [contract.REFERENCE_DATASET]
 
 
 def model_path(dataset_id: str) -> Path:

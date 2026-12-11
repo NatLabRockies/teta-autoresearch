@@ -3,7 +3,7 @@
 Scores a model it did not train. The whole interface is `score()`: a dataset
 id and the bytes of an ONNX file in, a JSON-able result out.
 
-    {"metrics": {"rmse": 0.0396, "trip_rmse": 0.421}, "detail": "..."}
+    {"metrics": {"<metric>": 0.0396, ...}, "detail": "..."}
 
 Nothing here imports `train.py`, and nothing in `train.py` computes a metric.
 That boundary is what lets the validator move: today `harness.validate()` runs
@@ -32,7 +32,7 @@ class ModelError(Exception):
 
 
 def load_predict(model_bytes: bytes) -> metrics.Predict:
-    """Wrap ONNX bytes as a function from a frame of links to predictions."""
+    """Wrap ONNX bytes as a function from a frame of rows to predictions."""
     try:
         session = ort.InferenceSession(model_bytes, providers=["CPUExecutionProvider"])
     except Exception as error:  # onnxruntime raises several unrelated types

@@ -21,8 +21,11 @@ validator running somewhere else.
 trip is ever seen in training. A row-level split leaves most of every
 "held-out" trip in the training set and flatters trip-level metrics.
 
-Adapting to another problem means editing `INPUT_COLUMNS`, `build_inputs()`
-and `TARGET` here, and the metrics in `validator/metrics.py`.
+Everything specific to the problem lives here and in `validator/metrics.py`;
+the harness, the validator's loader and the session machinery read only the
+names this module defines. Adapting to another problem means editing
+`TARGET`, `INPUT_COLUMNS`, `build_inputs()`, `split()` and
+`REFERENCE_DATASET` here, and the metrics there.
 """
 
 from __future__ import annotations
@@ -57,6 +60,9 @@ INPUT_COLUMNS: tuple[str, ...] = (*LINK_COLUMNS, *PREV_COLUMNS, HAS_PREV)
 # ---------------------------------------------------------------------------
 
 DATA_DIR = Path("data")
+
+# The dataset a tree without a `session.toml` trains on.
+REFERENCE_DATASET = "2017_Chevy_Bolt"
 TEST_SIZE = 0.2
 SPLIT_SEED = 42
 
