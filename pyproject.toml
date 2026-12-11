@@ -10,8 +10,8 @@ description = "Template for LLM-agent-driven autoresearch experiments."
 requires-python = ">=3.13"
 
 [tool.setuptools]
-py-modules = ["harness"]
+py-modules = ["harness", "contract"]
 
 [tool.mypy]
-files = ["harness.py", "train.py", "tools"]
+files = ["harness.py", "contract.py", "train.py", "validator", "tools", "study"]
 ignore_missing_imports = true

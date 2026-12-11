@@ -26,3 +26,10 @@ data/processed
 
 # Per-run scratch produced by the experiment loop
 run.log
+
+# Trained models handed to the validator, rewritten by every run
+models/
+
+# Unattended sessions: the agent's output stream and the supervisor's state
+session.log
+.session/

@@ -5,8 +5,11 @@ An agent (e.g. Claude Code) edits a single scaffold, `train.py`, one atomic chan
 proposing a hypothesis, training, evaluating against held-out data, keeping what helps and
 reverting what doesn't — committing every experiment and logging its reasoning as it goes.
 
+A session can be run by hand, or many can run at once, unattended, on a shared machine or a
+Slurm cluster (see [Studies](#studies-many-sessions-at-once)).
+
 The reference problem is RouteE vehicle energy prediction: predict per-link energy consumption
-for use inside a shortest-path router. Adapting it to your own problem means editing three files
+for use inside a shortest-path router. Adapting it to your own problem means editing four files
 (see [Adapting it](#adapting-it)).
 
 ## Repo layout
@@ -16,19 +19,28 @@ program.md       the experiment protocol the agent follows
 domain.md        the problem: context, constraints, etc. 
 learnings.md     findings accumulated across sessions
 train.py         the scaffold under optimization — the only file the agent edits
-harness.py       the fixed point: time budget, split, metrics, reporting — never edited
-data/            dataset (not committed — see data/README.md)
+harness.py       the fixed point: time budget, datasets, hand-off to the validator, reporting
+contract.py      what a model may take in and must return, and the train/test split
+validator/       scores a trained model file: the metrics and any model-level checks
+data/            datasets (not committed — see data/README.md)
 plans/           one session plan per session, updated live as a progress log
 results/         per-experiment TSV + JSONL, token usage, session transcripts
-tools/           tree creation, token accounting, transcripts
+tools/           tree creation, the unattended-session supervisor, token accounting, transcripts
+study/           create, launch and watch many sessions (stays in the template, not in trees)
 ```
 
-Two Python files, and the split between them is the whole experimental control. `harness.py` is
-the fixed point: the time budget, the train/test split, the metric definitions, and the report
-format.
+The line between `train.py` and everything else is the whole experimental control.
 
-`train.py` is everything else, and all of it is fair game. The agent can rewrite it entirely;
-its only obligations are to score with `harness.evaluate()` and report with `harness.report()`.
+`train.py` owns the model, and all of it is fair game. The agent can rewrite it entirely. Its
+obligations are to run through `harness.run()` and to leave one ONNX model per dataset that
+follows `contract.py`.
+
+`harness.py`, `contract.py` and `validator/` are fixed. `train.py` never computes its own score:
+the harness hands each model file to the validator, which builds the inputs itself, runs the
+model on held-out trips, and returns the metrics. The validator runs as a separate process whose
+whole interface is "dataset id and model bytes in, JSON out", so it can later move to a server
+that holds the held-out data where a session cannot read it (`AUTORESEARCH_VALIDATOR` is
+reserved for its URL; only the local validator exists today).
 
 ## Quickstart
 
@@ -74,6 +86,14 @@ claude
 The agent runs until a session limit is hit (50 experiments or 8 hours), then writes its findings
 to `learnings.md`, records token usage, and commits the session transcript.
 
+To run the same tree with nobody attending, give it a session file and start the supervisor
+instead (this is what a study does for every session):
+
+```bash
+tools/new_tree.sh ../bev-run-01 --session-file my-session.toml
+cd ../bev-run-01 && pixi run python tools/run_session.py
+```
+
 ### 3. Read the results
 
 A session is a straight line of commits on `main`. The experiment number
@@ -88,10 +108,93 @@ cat results/usage-by-exp-bev-may8.jsonl    # what each experiment cost, per mode
 cat results/transcript-audit-bev-may8.md   # how the session actually ran
 ```
 
+## Studies: many sessions at once
+
+A study is a manifest listing sessions, the agent that runs them, and where they run. Start from
+[`study/example-study.toml`](study/example-study.toml).
+
+```bash
+pixi run study create ~/studies/bev-fleet/study.toml    # one tree per session, under runs_dir
+pixi run study launch ~/studies/bev-fleet/study.toml    # preflight, then start them
+pixi run study status ~/studies/bev-fleet/study.toml    # state, experiments, current best
+pixi run study stop   ~/studies/bev-fleet/study.toml    # each session closes and commits first
+```
+
+`launch --dry-run` shows what would start. `--only NAME ...` limits any command to some sessions.
+Launching again starts whatever is not running or done, so it also resumes a study after a
+reboot. A resumed session keeps its original deadline.
+
+### What a session trains on
+
+```toml
+[[sessions]] # one session per dataset: each finds its own model
+name = "bev"
+fanout = true
+datasets = ["2017_Chevy_Bolt", "2016_Nissan_Leaf"]
+
+[[sessions]] # one session over both: every experiment is trained and
+name = "bev-shared" # scored on each, looking for a recipe that holds across them
+datasets = ["2017_Chevy_Bolt", "2016_Nissan_Leaf"]
+```
+
+In a multi-dataset session the `metrics:` line is the mean across datasets and `by_dataset:`
+carries each one; `domain.md` says how a keep is judged. `train_one(dataset_id)` is told which
+dataset it is fitting, so one `train.py` can still build different models for different vehicles.
+Each dataset gets its own time budget, so an experiment costs (datasets × budget).
+
+`overlay = "dir"` in the manifest lays study-specific files over the scaffold in every tree: a
+`domain.md`, a starting `train.py`, a `validator/metrics.py` with physics checks. It is committed
+as a second commit, so `git show scaffold` in a tree is exactly what the study added.
+
+### The agent, and never waiting for a login
+
+Each session runs its own agent, headless. `[agent]` picks the runner (`claude-code` is the only
+real one; add others in [`tools/runners.py`](tools/runners.py)) and how it authenticates:
+
+| `auth`                             | credentials                                                   | notes                                                                      |
+| ---------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `litellm`                          | `base_url`, and the key in the env var named by `api_key_env` | `model` must be a name the proxy serves                                    |
+| `subscription`                     | the login stored by `claude auth login`                       | fine on one machine                                                        |
+| `subscription` + `oauth_token_env` | a `claude setup-token` token in that env var                  | use this on a cluster or for many sessions: no browser, nothing to refresh |
+
+Secrets are read from the environment and never written to a tree; `session.toml` records only
+the variable's name. All sessions on a subscription share its usage limits, so a wide study can
+stall on them where a proxy would not.
+
+Nothing waits for a person:
+
+- `launch` first proves each agent configuration can answer, with the credentials in your shell,
+  and starts nothing if one cannot. Each session repeats the check on the machine it runs on, so
+  a batch job with a missing token fails in seconds.
+- The agent runs with stdin closed and permission prompts denied rather than asked. It runs with
+  `--dangerously-skip-permissions` by default (override with `permission_args`); the transcript
+  audit lists every path it touched outside its tree.
+- If the agent exits early it is resumed. If it fails to authenticate or hits a usage limit, the
+  session waits with growing pauses and retries (`blocked: auth` / `blocked: rate-limit` in
+  `status`). If neither the agent nor a training run shows life for `stall_minutes`, the agent is
+  restarted.
+- At the deadline plus a short grace the session is stopped regardless. The supervisor then
+  records token usage, captures the transcript, checks the fixed files against the `scaffold`
+  tag, and commits. `status` flags a session whose fixed files changed.
+
+### Where sessions run
+
+**`backend = "local"`**: a shared machine. `max_concurrent` sessions run at a time. The time
+budget is wall clock, so two trainings sharing one GPU would not be comparable; with
+`gpu = "exclusive"` (the default) training runs take turns on a lock while the agents think in
+parallel, and the budget clock starts when a run's turn does. `gpu = "shared"` lets them overlap.
+`cpus_per_session` pins each session to its own cores.
+
+**`backend = "slurm"`**: one `sbatch` job per session, options from `[compute.slurm]`. Run
+`create` and `launch` on a login node, with the key or token exported in that shell (jobs inherit
+the environment). Before a first real run, check with a short session that compute nodes can see
+`claude`, `pixi`, `git-lfs` and the proxy.
+
 ## How scoring works
 
-`harness.evaluate()` returns a dict of named metrics, and that dict is the single source of
-truth for what the metrics are.
+The validator returns a dict of named metrics for each model file, and that dict is the single
+source of truth for what the metrics are. Held-out data is whole trips: the split in
+`contract.py` is by journey, so no link of a test trip is seen in training.
 
 ## Token cost and transcripts
 
@@ -126,19 +229,23 @@ Three consequences worth knowing up front:
 
 ## Adapting it
 
-Three files, in this order:
+Four files, in this order:
 
-1. **`harness.py`** — define your metrics in `evaluate()`, and adjust the split and the time
-   budget if your problem needs different ones. Everything downstream follows from `evaluate()`'s
-   keys.
-2. **`domain.md`** — describe the problem; the constraints (what the model will and won't have
-   available in deployment, and what it must not do to the data);
-3. **`train.py`** — a working baseline for your problem. Keep it simple; it is a starting point
-   the agent will replace, not a finished model. Set `MODEL_FAMILY`, `LINK_FEATURES`, `TARGET`
-   and `DATA_PATH`, load your data, fit something, and hand the results to `report()`. There is
-   no interface to implement — the agent is free to restructure the whole file.
+1. **`contract.py`** — the inputs a model receives (`INPUT_COLUMNS`, `build_inputs()`), the
+   target, the split, and `REFERENCE_DATASET` (what a tree with no `session.toml` trains on).
+   Together with `validator/metrics.py` it holds everything specific to the problem; nothing
+   else in the template names a column or a dataset.
+2. **`validator/metrics.py`** — define your metrics in `evaluate()`, and any checks that need the
+   model itself in `checks()`. Everything downstream follows from the keys they return.
+3. **`domain.md`** — describe the problem; the constraints (what the model will and won't have
+   available in deployment, and what it must not do to the data); and what counts as better.
+4. **`train.py`** — a working baseline for your problem. Keep it simple; it is a starting point
+   the agent will replace, not a finished model. Fit something in `train_one(dataset_id)` and
+   save it as ONNX. The agent is free to restructure the whole file.
 
-`program.md` is domain-agnostic and should not need editing.
+The time budget is in `harness.py`. `program.md` is domain-agnostic and should not need editing.
+For a study that only changes some of these, put the changed files in an overlay rather than
+forking the template.
 
 ## Development
 

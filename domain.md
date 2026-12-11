@@ -7,8 +7,9 @@ At each point we simulate the vehicle dynamics and get an energy estimation for 
 We take these point level results and aggregate them up to the trip/road segment level.
 Then, the road segments have attributes like total distance, average speed, average road gradiant, time to traverse, etc.
 
-This tree targets a **BEV (battery electric)** vehicle, the 2017 Chevy Bolt. Link energy can be
+The reference dataset is a **BEV (battery electric)** vehicle, the 2017 Chevy Bolt. Link energy can be
 **negative** (regenerative braking), so the target distribution is asymmetric and heavy-tailed.
+Each dataset is one vehicle; `session.toml` lists the ones this session covers.
 
 ## Model Inference Environment
 
@@ -19,6 +20,8 @@ Our inference environment has the following features:
 - Average Road Gradient: The gradient is an average over the link, either from taking the elevation difference of the link endpoints, or, using probe data to sample the gradient at subpoints on a link.
 - Link Distance: The distance of the link
 - Geometry: The link geometry in the well known binary format using the 4326 CRS (latitude and longitude points)
+
+`contract.py` is the binding version of this list: its `INPUT_COLUMNS` are exactly what a model receives at validation, and nothing else can reach it. Geometry is not among them at present.
 
 Think about the inference environment as applying these models during a shortest path search in Google Maps where we only have limited information.
 If you're considering any kind of link sequencing, we will only have the context of the previous links that have been traversed and know nothing about the future links that might be traversed.
@@ -37,7 +40,9 @@ We run the energy inference at every link traversal in the shortest path search 
 
 ## What counts as better
 
-`harness.evaluate()` returns a dict of trip and link RMSE metrics. A change is a keep only if it Pareto-dominates the current best on both of those metrics.
+The validator returns trip and link RMSE. A change is a keep only if it Pareto-dominates the current best on both of those metrics.
+
+In a session with several datasets, the `metrics:` line is the mean across them, and that mean is what must Pareto-dominate. In addition, no single dataset may get worse by more than 2% on either metric (see the `by_dataset:` line): a recipe that helps on average by sacrificing one vehicle is a discard. The mean is not scale-free. A vehicle that uses more energy per mile carries more of it, so read the per-dataset numbers before drawing a conclusion about any one vehicle.
 
 ## Constraints
 
