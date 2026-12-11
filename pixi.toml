@@ -13,6 +13,7 @@ dprint = "dprint check"
 dprint_fix = "dprint fmt"
 test = "python -m unittest discover -s . -t . -p 'test_*.py'"
 study = "python -m study.cli"
+example-data = "python tools/make_example_data.py"
 check = { depends-on = ["mypy", "lint", "format", "dprint", "test"] }
 fix = { depends-on = ["format_fix", "dprint_fix"] }
 

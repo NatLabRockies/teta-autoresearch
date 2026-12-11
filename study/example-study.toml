@@ -11,11 +11,12 @@
 name = "example"
 # One tree per session is created here. Keep it outside any git repository.
 runs_dir = "~/autoresearch-runs/example"
-# Linked into every tree as data/. Holds processed/<dataset>.parquet and,
-# optionally, vehicles/<dataset>.toml.
-data = "~/data/routee-bev"
-# Optional: files laid over the scaffold in every tree (a domain.md, a starting
-# train.py, validator checks), committed as "study overlay".
+# Linked into every tree as data/. Holds processed/<dataset>.parquet, and any
+# other per-dataset files the study's contract or checks read.
+data = "~/data/my-study"
+# Optional: files laid over the scaffold in every tree (the study's contract.py,
+# validator/metrics.py, domain.md, a starting train.py), committed as
+# "study overlay".
 # overlay = "overlay"
 # Session tags are "<session name>-<tag_suffix>". Default: today's date, e.g. dec11.
 # tag_suffix = "dec11"
@@ -67,19 +68,19 @@ gpu = "exclusive"
 
 # One session, one dataset.
 [[sessions]]
-name = "bolt"
-datasets = ["2017_Chevy_Bolt"]
+name = "example"
+datasets = ["example"]
 
 # One session per dataset: each is free to find its own model.
 # [[sessions]]
-# name = "bev"
+# name = "each"
 # fanout = true
-# datasets = ["2017_Chevy_Bolt", "2016_Nissan_Leaf"]
+# datasets = ["site_a", "site_b"]
 
 # One session over several datasets: every experiment is trained and scored on
-# all of them, looking for a recipe that holds across vehicles.
+# all of them, looking for a recipe that holds across datasets.
 # [[sessions]]
-# name = "bev-shared"
-# datasets = ["2017_Chevy_Bolt", "2016_Nissan_Leaf"]
-# brief = "Find one architecture for all BEVs; per-vehicle hyperparameters are fine."
+# name = "shared"
+# datasets = ["site_a", "site_b"]
+# brief = "Find one architecture for every site; per-site hyperparameters are fine."
 # max_hours = 12

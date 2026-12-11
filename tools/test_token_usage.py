@@ -117,16 +117,16 @@ class AppendIdempotencyTests(unittest.TestCase):
                     _assistant("claude-opus-4-7", input_tokens=20, output_tokens=4),
                 ],
             )
-            out = Path(td) / "results" / "usage-bev-apr23.jsonl"
+            out = Path(td) / "results" / "usage-example-apr23.jsonl"
 
             now1 = datetime(2026, 4, 23, 12, 0, 0, tzinfo=timezone.utc)
             now2 = datetime(2026, 4, 23, 13, 0, 0, tzinfo=timezone.utc)
             totals = token_usage.aggregate_by_model(project)
             token_usage.append_records(
-                out, token_usage.build_records("bev-apr23", totals, now=now1)
+                out, token_usage.build_records("example-apr23", totals, now=now1)
             )
             token_usage.append_records(
-                out, token_usage.build_records("bev-apr23", totals, now=now2)
+                out, token_usage.build_records("example-apr23", totals, now=now2)
             )
 
             lines = out.read_text().strip().split("\n")

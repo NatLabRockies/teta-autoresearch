@@ -1,6 +1,4 @@
-from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestRegressor
-from sklearn.pipeline import Pipeline
 from skl2onnx import to_onnx
 
 import contract
@@ -12,30 +10,21 @@ import harness
 # grouped by family afterwards. Keep it matched to what `build_model` returns.
 MODEL_FAMILY = "RandomForest"
 
-# The contract inputs this model uses (see `contract.INPUT_COLUMNS`). The ONNX
-# graph always takes all of them; the selection happens inside the graph.
-LINK_FEATURES = [
-    "speed_mph",
-    "grade_percent",
-    "miles",
-]
+# The contract inputs this model uses (see `contract.INPUT_COLUMNS`). A model
+# that uses only some of them selects those inside its graph, because the
+# ONNX file always receives all of them.
+FEATURES = list(contract.INPUT_COLUMNS)
 
 ONNX_OPSET = 17
 
 
-def build_model() -> Pipeline:
-    model_params = {
-        "n_estimators": 20,
-        "max_depth": 10,
-        "min_samples_split": 10,
-        "random_state": 52,
-        "n_jobs": -1,  # use all cores
-    }
-    select = ColumnTransformer(
-        [("keep", "passthrough", contract.column_indices(LINK_FEATURES))]
-    )
-    return Pipeline(
-        [("select", select), ("model", RandomForestRegressor(**model_params))]
+def build_model() -> RandomForestRegressor:
+    return RandomForestRegressor(
+        n_estimators=20,
+        max_depth=10,
+        min_samples_split=10,
+        random_state=52,
+        n_jobs=-1,  # use all cores
     )
 
 
@@ -57,4 +46,4 @@ def train_one(dataset_id: str) -> None:
 
 
 if __name__ == "__main__":
-    harness.run(train_one, model_family=MODEL_FAMILY, features=LINK_FEATURES)
+    harness.run(train_one, model_family=MODEL_FAMILY, features=FEATURES)

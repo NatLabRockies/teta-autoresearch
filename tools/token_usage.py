@@ -382,7 +382,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--tag",
         required=True,
-        help="Session tag (e.g. bev-apr23).",
+        help="Session tag (e.g. example-apr23).",
     )
     parser.add_argument(
         "--tree-dir",
